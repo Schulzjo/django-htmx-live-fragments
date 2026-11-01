@@ -1,0 +1,57 @@
+exclude: '/migrations/'
+default_stages: [pre-commit]
+minimum_pre_commit_version: "4.0.0"
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-toml
+      - id: check-yaml
+      - id: check-case-conflict
+      - id: check-merge-conflict
+      - id: debug-statements
+      - id: detect-private-key
+
+  - repo: https://github.com/adamchainz/django-upgrade
+    rev: 1.33.0
+    hooks:
+      - id: django-upgrade
+        # The oldest supported Django: upgrading past it would break the 5.2 CI jobs.
+        args: [--target-version, "5.2"]
+
+  - repo: https://github.com/tox-dev/pyproject-fmt
+    rev: v2.30.3
+    hooks:
+      - id: pyproject-fmt
+
+  - repo: https://github.com/astral-sh/uv-pre-commit
+    rev: 0.13.6
+    hooks:
+      - id: uv-lock
+
+  - repo: local
+    hooks:
+      # ruff runs from uv.lock, not a hook rev: one version for the editor, the hook and CI.
+      - id: ruff-check
+        name: ruff check
+        language: system
+        entry: uv run --frozen ruff check --force-exclude --fix --exit-non-zero-on-fix
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        language: system
+        entry: uv run --frozen ruff format --force-exclude
+        types_or: [python, pyi]
+        require_serial: true
+      # Over the whole tree, not per file, so the django-stubs plugin sees whole packages.
+      # `--frozen` keeps uv.lock untouched.
+      - id: mypy
+        name: mypy
+        language: system
+        entry: uv run --frozen mypy
+        pass_filenames: false
+        types: [python]

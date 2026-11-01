@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+
+# Tools
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Django
+*.sqlite3
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# LLM workflow: plans are recorded in PR descriptions, not in the tree
+.plans/
+.claude/settings.local.json
+.claude/agent-memory/

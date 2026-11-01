@@ -1,0 +1,68 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Superseded PR pushes are cancelled; every commit on main keeps a finished run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # Every hook, so CI enforces exactly what a local commit does (ruff and mypy included).
+      - run: uv run --frozen pre-commit run --all-files --show-diff-on-failure
+
+  test:
+    name: test (py${{ matrix.python }}, django ${{ matrix.django }})
+    runs-on: ubuntu-latest
+    # No Django release declares Python 3.15 support yet. Make it blocking, and add the
+    # classifier (pyproject.toml: max_supported_python), once one does.
+    continue-on-error: ${{ matrix.python == '3.15' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14", "3.15"]
+        django: ["5.2", "6.0", "6.1"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - run: uv sync --locked --no-default-groups --group test
+      # The lock resolves the newest Django; each job then pins its own series.
+      - run: uv pip install "django~=${{ matrix.django }}.0"
+      - run: uv run --no-sync python -c "import django; print('Django', django.get_version())"
+      - run: uv run --no-sync pytest
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - run: uv build
+      - run: uvx twine check --strict dist/*
+      - name: The wheel installs on its own and ships py.typed
+        run: |
+          uv venv --python 3.12 /tmp/wheel-check
+          uv pip install --python /tmp/wheel-check dist/*.whl
+          /tmp/wheel-check/bin/python - <<'EOF'
+          import pathlib
+          import django_live_fragments
+          root = pathlib.Path(django_live_fragments.__file__).parent
+          assert (root / "py.typed").is_file(), "py.typed is missing from the wheel"
+          print("installed", django_live_fragments.__version__, "from", root)
+          EOF
