@@ -1,4 +1,13 @@
+from django.contrib.staticfiles.views import serve
 from django.urls import URLPattern
 from django.urls import URLResolver
+from django.urls import path
+from django.urls import re_path
 
-urlpatterns: list[URLPattern | URLResolver] = []
+from tests.project.testapp import views
+
+urlpatterns: list[URLPattern | URLResolver] = [
+    path("harness/", views.harness),
+    # uvicorn serves no static files, and staticfiles_urlpatterns() is empty unless DEBUG.
+    re_path(r"^static/(?P<path>.*)$", serve, {"insecure": True}),
+]

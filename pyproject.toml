@@ -35,8 +35,10 @@ urls.Homepage = "https://github.com/Schulzjo/django-htmx-live-fragments"
 urls.Issues = "https://github.com/Schulzjo/django-htmx-live-fragments/issues"
 
 [dependency-groups]
-# CI's test jobs install `test` only, so the matrix never resolves the linters.
+# CI's test jobs install `test` only, so the matrix never resolves the linters, and never
+# needs Playwright's dependencies to have wheels for a Python that is still in beta.
 dev = [
+  { include-group = "browser" },
   { include-group = "lint" },
   { include-group = "test" },
 ]
@@ -44,6 +46,10 @@ test = [
   "pytest>=9.2",
   "pytest-asyncio>=1.4.1",
   "pytest-django>=4.14",
+]
+browser = [
+  "pytest-playwright>=0.10",
+  "uvicorn>=0.54",
 ]
 lint = [
   "django-stubs[compatible-mypy]>=6.1.2",
@@ -142,9 +148,17 @@ django_settings_module = "tests.project.settings"
 ini_options.minversion = "9.0"
 ini_options.testpaths = [ "tests" ]
 ini_options.pythonpath = [ "." ]
-ini_options.addopts = "--ds=tests.project.settings --import-mode=importlib --strict-markers"
+# Browser tests run on their own: `uv run pytest -m browser`, where the later -m wins.
+ini_options.addopts = "--ds=tests.project.settings --import-mode=importlib --strict-markers -m 'not browser'"
+ini_options.markers = [
+  "browser: drives a real browser against the test project under uvicorn (tests/browser/)",
+]
 ini_options.xfail_strict = true
 # A deprecation in Django or Python fails CI here, not at a user's site.
-ini_options.filterwarnings = [ "error" ]
+ini_options.filterwarnings = [
+  "error",
+  # pytest-playwright 0.10 defines its fallback `base_url` fixture as an instance method.
+  "ignore:Session-scoped fixtures defined as instance methods:pytest.PytestRemovedIn10Warning",
+]
 ini_options.asyncio_default_fixture_loop_scope = "function"
 ini_options.asyncio_mode = "strict"

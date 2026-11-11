@@ -13,9 +13,14 @@ from tests.conformance import sections
 pytestmark = pytest.mark.spec("index.md#conformance")
 
 LINK = re.compile(r"\]\((?P<target>[^)\s]+)\)")
-# The inner run loads the plugin under test without pytest-django, which would set the test
-# environment up a second time, and without pytest-asyncio, which warns with no ini file.
-PLUGIN = ("-p", "tests.conformance", "-p", "no:django", "-p", "no:asyncio", "-p", "no:cacheprovider")
+PLUGIN = ("-p", "tests.conformance", "-p", "no:cacheprovider")
+
+
+@pytest.fixture(autouse=True)
+def _only_the_plugin_under_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The inner run loads no installed plugin: pytest-django would set the test environment
+    # up a second time, inside the session that already has.
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
 
 
 def _run(pytester: pytest.Pytester, marker: str) -> pytest.RunResult:

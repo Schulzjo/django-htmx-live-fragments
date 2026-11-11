@@ -49,6 +49,30 @@ jobs:
       - run: uv run --no-sync python -c "import django; print('Django', django.get_version())"
       - run: uv run --no-sync pytest
 
+  browser:
+    name: browser (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv sync --locked --no-default-groups --group test --group browser
+      - run: uv run --no-sync playwright install --with-deps ${{ matrix.browser }}
+      # Selecting no test exits non-zero, so a job that lost its browser tests can't pass.
+      - run: uv run --no-sync pytest -m browser --browser ${{ matrix.browser }} --tracing retain-on-failure
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: traces-${{ matrix.browser }}
+          path: test-results/
+          if-no-files-found: ignore
+
   package:
     runs-on: ubuntu-latest
     steps:
