@@ -1,12 +1,27 @@
 # The bus servers the bus tests run against, on the ports AGENTS.md names:
-#   docker compose up -d
+#   docker compose up -d --wait
+# Nothing is saved to disk: a restarted server is an empty one.
 services:
   redis7:
     image: redis:7
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports: ["127.0.0.1:16377:6379"]
+    healthcheck: &redis-ping
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
   redis8:
     image: redis:8
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports: ["127.0.0.1:16378:6379"]
+    healthcheck: *redis-ping
   valkey8:
     image: valkey/valkey:8
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
     ports: ["127.0.0.1:16388:6379"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15

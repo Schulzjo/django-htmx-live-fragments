@@ -98,7 +98,8 @@ jobs:
           python-version: "3.14"
           enable-cache: true
       - run: uv sync --locked --no-default-groups --group test
-      # With CI set, a test that finds no server fails; it never skips.
+      # With CI set, a test that finds no server fails, never skips, and one test fails
+      # unless LF_TEST_BUS_URLS names exactly the three servers above.
       - run: uv run --no-sync pytest -m bus
 
   package:
