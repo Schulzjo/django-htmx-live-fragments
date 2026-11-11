@@ -55,7 +55,9 @@ new, later-dated file that supersedes the old one.
    decision is linked). A refactor that
    keeps behaviour doesn't touch the spec. Every test that proves a spec rule names the
    section it proves (see Conventions); until 0.1.0, sections may still lack a test, but a
-   marker must never name a section that doesn't exist.
+   marker must never name a section that doesn't exist: `tests/conformance.py` stops the
+   run when one does. Code that implements a spec section comes after its tests: the
+   marked tests are written first and seen to fail.
 2. **The plan is reviewed, not kept.** Write the implementation plan to `.plans/<slug>.md`
    (gitignored) and stop for the maintainer's review before writing code. It is never
    committed or posted: when the work is done, whatever it taught — a trade-off, a rejected
@@ -118,7 +120,8 @@ don't catch.
   to", "was changed in"), no phase numbers: history goes in decision files and commit
   messages.
 - **Every test that proves a spec rule is marked** with the section it proves, written as
-  the link: `@pytest.mark.spec("stream.md#limits-on-the-connect-path")`.
+  the link: `@pytest.mark.spec("stream.md#limits-on-the-connect-path")`. The anchor is
+  required; a file name alone is rejected.
 - **Write Python 3.12.** Development runs on 3.14; ruff and mypy are pinned to 3.12 so
   newer syntax fails locally. Annotations are evaluated eagerly on 3.12 and 3.13, so a
   name used only in annotations must still be importable at runtime unless the module uses
