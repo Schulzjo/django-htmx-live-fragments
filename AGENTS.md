@@ -11,8 +11,12 @@ spec file for the area you're changing before changing it.
 
 ```bash
 uv sync                                  # create the venv with every dev tool
-uv run pytest                            # all tests
+uv run pytest                            # the server tests: in-process, no browser
 uv run pytest tests/test_package.py::test_system_checks_pass   # one test
+uv run playwright install                # once: the browsers the browser tests drive
+uv run pytest -m browser                 # the browser tests, in Chromium
+uv run pytest -m browser --browser firefox --browser webkit    # in the other engines
+uv run pytest -m browser tests/browser/test_harness.py         # one file: -m browser is always needed
 uv run ruff check . --fix                # lint, with fixes
 uv run ruff format .                     # format (also formats Python blocks in Markdown)
 uv run mypy                              # type-check src/ and tests/, strict
@@ -21,13 +25,18 @@ uv run pre-commit run --all-files        # every hook, as CI runs them
 
 Before handing work back, run, in order: `ruff check --fix`, `ruff check`, `ruff format`,
 `mypy`, and the tests you touched. CI runs the full matrix (Python 3.12–3.15 × Django 5.2,
-6.0, 6.1) on every push.
+6.0, 6.1) on every push, and the browser tests in Chromium, Firefox and WebKit.
+
+A browser test lives in `tests/browser/` and runs against the test project served by
+uvicorn in a subprocess (the `live_url` fixture). It changes data through the server, never
+through the ORM in the test process: the two don't share a database.
 
 ## Layout
 
 ```
 src/django_live_fragments/   the package: Django and the standard library only
 tests/                       the package's tests
+tests/browser/               the tests that need a real browser (Playwright)
 tests/project/               a minimal Django project the tests run against
 docs/spec/                   the contract: what the package does
 docs/decisions/              why, one file per decision: <date>-<slug>.md

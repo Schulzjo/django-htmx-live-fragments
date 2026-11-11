@@ -13,6 +13,8 @@ dist/
 .coverage
 .coverage.*
 htmlcov/
+# Playwright's traces of failed browser tests
+test-results/
 
 # Django
 *.sqlite3

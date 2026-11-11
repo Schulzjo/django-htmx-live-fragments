@@ -3,12 +3,13 @@
 SECRET_KEY = "tests-only-not-secret"  # noqa: S105
 DEBUG = False
 USE_TZ = True
-ALLOWED_HOSTS = ["testserver"]
+ALLOWED_HOSTS = ["testserver", "127.0.0.1"]
 
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.auth",
     "django.contrib.sessions",
+    "django.contrib.staticfiles",
     "django_live_fragments",
     "tests.project.testapp",
 ]
@@ -27,6 +28,8 @@ DATABASES = {
     },
 }
 
+STATIC_URL = "static/"
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 TEMPLATES = [
@@ -41,3 +44,12 @@ TEMPLATES = [
         },
     },
 ]
+
+# Errors and warnings go to stderr, where pytest shows them with the test that failed, also
+# from the server the browser tests run against. Django's default mails them when not DEBUG.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {"stderr": {"class": "logging.StreamHandler"}},
+    "loggers": {"django": {"handlers": ["stderr"], "level": "WARNING"}},
+}
