@@ -17,6 +17,9 @@ uv run playwright install                # once: the browsers the browser tests 
 uv run pytest -m browser                 # the browser tests, in Chromium
 uv run pytest -m browser --browser firefox --browser webkit    # in the other engines
 uv run pytest -m browser tests/browser/test_harness.py         # one file: -m browser is always needed
+docker compose up -d                     # Redis 7, Redis 8 and Valkey 8, for the bus tests
+export LF_TEST_BUS_URLS=redis7=redis://127.0.0.1:16377/0,redis8=redis://127.0.0.1:16378/0,valkey8=redis://127.0.0.1:16388/0
+uv run pytest -m bus                     # the bus tests; skipped while the variable is unset
 uv run ruff check . --fix                # lint, with fixes
 uv run ruff format .                     # format (also formats Python blocks in Markdown)
 uv run mypy                              # type-check src/ and tests/, strict
@@ -25,7 +28,8 @@ uv run pre-commit run --all-files        # every hook, as CI runs them
 
 Before handing work back, run, in order: `ruff check --fix`, `ruff check`, `ruff format`,
 `mypy`, and the tests you touched. CI runs the full matrix (Python 3.12–3.15 × Django 5.2,
-6.0, 6.1) on every push, and the browser tests in Chromium, Firefox and WebKit.
+6.0, 6.1) on every push, the browser tests in Chromium, Firefox and WebKit, and the bus
+tests against all three servers.
 
 A browser test lives in `tests/browser/` and runs against the test project served by
 uvicorn in a subprocess (the `live_url` fixture). It changes data through the server, never
@@ -37,6 +41,7 @@ through the ORM in the test process: the two don't share a database.
 src/django_live_fragments/   the package: Django and the standard library only
 tests/                       the package's tests
 tests/browser/               the tests that need a real browser (Playwright)
+tests/bus/                   the tests that need a real Redis or Valkey server
 tests/project/               a minimal Django project the tests run against
 docs/spec/                   the contract: what the package does
 docs/decisions/              why, one file per decision: <date>-<slug>.md
