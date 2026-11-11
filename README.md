@@ -2,19 +2,166 @@
 
 Server-rendered Django fragments that refresh live when your data changes.
 
-You declare a fragment, render it with a template tag, and publish a topic where your data
-changes. Every browser showing a fragment subscribed to that topic re-fetches it through an
-ordinary Django view — with your own auth — over one server-sent-events stream per page.
-No polling, no full page reload, no client-side state.
+> **Status: pre-alpha.** Nothing here is usable yet. The API below is the design being
+> built, and it will change without notice until 0.1.0.
 
-> **Status: pre-alpha.** Nothing here is usable yet. The API is being built and will change
-> without notice until 0.1.0.
+**ASGI only.** The package holds one long-lived connection per open page, which needs an
+async server (uvicorn, Daphne, Hypercorn, Granian). Under WSGI, every open tab would hold a
+whole worker.
+
+## What it does
+
+You declare a **fragment**: a piece of a page with a template, a `context()`, an `allowed()`
+that says who may see it, and a `refresh_on()` that lists the topics it depends on. A
+**topic** is a string both ends agree on, like `room:2:messages`. When your code changes
+data, it calls `refresh(topic)`. After the transaction commits, every browser showing a
+fragment that lists that topic re-fetches it through an ordinary Django view that runs
+`allowed()` again.
+
+No HTML travels over the realtime channel, there's no polling, and the page never reloads.
+Every update goes through the same authorisation as the first page load, because it is the
+same code.
+
+## Quick start
+
+```bash
+pip install "django-htmx-live-fragments[valkey]"   # or [redis]; neither for one process
+```
+
+```python
+# settings.py
+INSTALLED_APPS = [..., "django_live_fragments"]
+LIVE_FRAGMENTS = {
+    "BACKEND": "django_live_fragments.backends.pubsub.PubSubBackend",
+    "BACKEND_URL": "valkey://localhost:6379/0",
+}
+
+# urls.py
+urlpatterns = [
+    ...,
+    path("_live/", include("django_live_fragments.urls")),
+]
+```
+
+**Declare a topic once**, as a function both ends import:
+
+```python
+# chat/topics.py
+def room_messages(room_id: int) -> str:
+    return f"room:{room_id}:messages"
+```
+
+**Declare the fragment** in your app's `fragments.py`, which is discovered like `admin.py`:
+
+```python
+# chat/fragments.py
+from functools import cached_property
+
+from django_live_fragments import LiveFragment
+
+from .selectors import rooms_for
+from .topics import room_messages
+
+
+class RoomMessages(LiveFragment):
+    name = "chat.messages"
+    template = "chat/_messages.html"
+
+    def allowed(self) -> bool:  # required; `return True` means public
+        return self.room is not None
+
+    def refresh_on(self) -> list[str]:
+        return [room_messages(self.room.pk)]
+
+    def context(self) -> dict:
+        return {"messages": self.room.messages.order_by("-created_at")[:50]}
+
+    @cached_property
+    def room(self):
+        # Look the key up inside what this user may already see,
+        # so another user's room is simply not found.
+        return rooms_for(self.request.user).filter(pk=self.key).first()
+```
+
+**Render it**, and load the client once in your base template's `<head>`:
+
+```django
+{% load static live_fragments %}
+<head>
+  <script src="{% static 'htmx.min.js' %}" defer></script>
+  {% live_fragments_js %}
+</head>
+
+{% for room in rooms %}{% live_fragment "chat.messages" key=room.pk %}{% endfor %}
+```
+
+**Refresh it where the data changes:**
+
+```python
+# chat/services.py
+from django.db import transaction
+from django_live_fragments import refresh
+
+from .models import Message
+from .topics import room_messages
+
+
+def post_message(room, author, text):
+    with transaction.atomic():
+        Message.objects.create(room=room, author=author, text=text)
+        refresh(room_messages(room.pk))  # sent after commit; nothing on rollback
+```
+
+Every browser showing room 2's messages now updates.
+
+**Your own htmx inside a fragment** works as anywhere else, with one difference: nine
+attributes, among them `hx-target`, `hx-swap` and `hx-confirm`, are not inherited across a
+fragment's edge. A button inside a fragment doesn't pick up `hx-target` from your
+`<body>`; set it on the button. See
+[htmx inside a fragment](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/spec/recipes.md#htmx-inside-a-fragment).
+
+## How it works
+
+```
+page render    {% live_fragment %} → allowed()? → render, wrapped in an element
+               that names the fragment and its key
+
+stream         the page opens one server-sent-events stream, naming its fragments;
+               the server runs allowed() and refresh_on() for each, and subscribes
+
+write          refresh(topic) → after commit → publish on the bus
+
+fan-out        each stream turns the topic into the fragments it affects
+               → the browser re-fetches each one through an ordinary Django view
+               → allowed() runs again → htmx swaps the new HTML in
+```
+
+The browser names fragments, never topics, so a forged request can only ask for less.
+Topics never reach the browser.
+
+## The honest limit
+
+**Nothing is automatic.** A write that doesn't call `refresh()` refreshes nothing, and that
+includes `QuerySet.update()`, `bulk_create()` and raw SQL. This is deliberate: a topic is an
+explicit contract about what a page depends on, and automatic dependency tracking guesses
+wrong exactly where it matters — aggregates, permissions, joins.
 
 ## Requirements
 
 - Python 3.12+
 - Django 5.2 LTS, 6.0 or 6.1
+- htmx 2.x on the page
 - An ASGI server
+- `request` in the template context (the `request` context processor, or
+  `render(request, …)`)
+- For more than one process: Valkey or Redis
+
+## Documentation
+
+- [Specification](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/spec/index.md):
+  what the package does, precisely
+- [Decisions](https://github.com/Schulzjo/django-htmx-live-fragments/tree/main/docs/decisions):
+  why it is this way, and what was rejected
 
 ## License
 

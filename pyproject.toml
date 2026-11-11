@@ -54,7 +54,7 @@ lint = [
 [tool.hatch]
 version.path = "src/django_live_fragments/__init__.py"
 build.targets.wheel.packages = [ "src/django_live_fragments" ]
-build.targets.sdist.include = [ "/src", "/tests", "/README.md", "/LICENSE", "/CHANGELOG.md" ]
+build.targets.sdist.include = [ "/src", "/tests", "/docs", "/README.md", "/LICENSE", "/CHANGELOG.md" ]
 
 # ==== ruff ====
 [tool.ruff]

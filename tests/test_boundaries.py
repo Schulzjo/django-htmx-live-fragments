@@ -1,8 +1,8 @@
 """The package imports Django, the standard library and itself — nothing else.
 
-The extraction value of this package is inversely proportional to its dependency count.
-When a backend gains an optional client library (valkey, redis), it is allowed here for
-that one module and no other.
+Every dependency is one more thing each user must install and keep compatible. When a
+backend gains an optional client library (valkey, redis), it is allowed here for that one
+module and no other.
 """
 
 import ast

@@ -45,7 +45,9 @@ repos:
         name: ruff format
         language: system
         entry: uv run --frozen ruff format --force-exclude
-        types_or: [python, pyi]
+        # ruff also formats Python blocks in Markdown, and CI's `ruff format --check .` checks
+        # them; without markdown here, pre-commit passes what CI then fails.
+        types_or: [python, pyi, markdown]
         require_serial: true
       # Over the whole tree, not per file, so the django-stubs plugin sees whole packages.
       # `--frozen` keeps uv.lock untouched.

@@ -2,7 +2,8 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    # initial-implementation: until the first release candidate, 0.1.0 is built there.
+    branches: [main, initial-implementation]
   pull_request:
 
 concurrency:

@@ -1,0 +1,151 @@
+# AGENTS.md
+
+Instructions for anyone changing this repository, human or LLM.
+
+`django-htmx-live-fragments` lets a Django app declare server-rendered fragments that
+refresh in every open browser when the data behind them changes. What it does is in
+[`docs/spec/`](docs/spec/index.md); why, in [`docs/decisions/`](docs/decisions/). Read the
+spec file for the area you're changing before changing it.
+
+## Commands
+
+```bash
+uv sync                                  # create the venv with every dev tool
+uv run pytest                            # all tests
+uv run pytest tests/test_package.py::test_system_checks_pass   # one test
+uv run ruff check . --fix                # lint, with fixes
+uv run ruff format .                     # format (also formats Python blocks in Markdown)
+uv run mypy                              # type-check src/ and tests/, strict
+uv run pre-commit run --all-files        # every hook, as CI runs them
+```
+
+Before handing work back, run, in order: `ruff check --fix`, `ruff check`, `ruff format`,
+`mypy`, and the tests you touched. CI runs the full matrix (Python 3.12–3.15 × Django 5.2,
+6.0, 6.1) on every push.
+
+## Layout
+
+```
+src/django_live_fragments/   the package: Django and the standard library only
+tests/                       the package's tests
+tests/project/               a minimal Django project the tests run against
+docs/spec/                   the contract: what the package does
+docs/decisions/              why, one file per decision: <date>-<slug>.md
+```
+
+## How a change is made
+
+**Until 0.1.0, all work happens on `initial-implementation`**, the repository's default
+branch: PRs target it, and `main` stays at the scaffold until the first release candidate
+fast-forwards it. The spec on that branch is the complete design of 0.1.0, already written;
+a PR edits it only where implementing taught something. Each phase of the initial
+implementation is one issue, landed as several PRs small enough to review in one sitting.
+
+**The decisions dated 2026-11-07 are the seed:** the design of 0.1.0, recorded together,
+so their order means nothing and none supersedes another. Until 0.1.0 is tagged they are
+edited or renamed in place when the design changes, keeping them consistent with each
+other and with the spec. From 0.1.0 every decision is immutable, and a change of mind is a
+new, later-dated file that supersedes the old one.
+
+1. **The spec first.** A user-visible change starts as an edit to `docs/spec/`, written as
+   if the change already existed, and goes into the branch's first commit. A change that
+   makes or reverses a decision adds its decision file in the same commit, and a
+   `**Why:**` line linking it at the end of each spec section it shapes (links run from
+   the spec to decisions, never back; `tests/test_decisions.py` checks every accepted
+   decision is linked). A refactor that
+   keeps behaviour doesn't touch the spec. Every test that proves a spec rule names the
+   section it proves (see Conventions); until 0.1.0, sections may still lack a test, but a
+   marker must never name a section that doesn't exist.
+2. **The plan is reviewed, not kept.** Write the implementation plan to `.plans/<slug>.md`
+   (gitignored) and stop for the maintainer's review before writing code. It is never
+   committed or posted: when the work is done, whatever it taught — a trade-off, a rejected
+   approach, a trap — goes into the PR description's *Notes*, or into a decision file if it
+   is about the design.
+3. **The PR description becomes the commit message on `main`** (squash merge, title +
+   description). Write it for someone reading `git log` in a year: what changed and why, a
+   *Notes* block for trade-offs, rejected approaches and traps hit, links to the spec and
+   decision files, `Closes #N`. About 5–20 lines; the template in `.github/` has the shape.
+   No placeholders in square brackets may survive, and no HTML comments: everything in the
+   description lands in `main`'s history.
+4. **When you write or update a PR description, end it with your own `Co-Authored-By`
+   trailer**, naming your actual model (`Co-Authored-By: <Model name> <noreply@…>`). The
+   template has no trailer on purpose. Several models on one PR each add a line.
+5. **Branches:** `feat/`, `fix/`, `docs/`, `chore/`, `ci/` plus a slug that names the
+   content, not a phase number. `spike/` branches are never merged. PR titles are
+   conventional commits (`feat: …`, `fix: …`, `feat!: …` for a breaking change).
+6. **Commit, push and merge only when the maintainer asks.**
+7. **Never post review findings or other generated text as PR comments.** Reviews run
+   locally and their findings are fixed on the branch. A finding deliberately left unfixed,
+   and a browser check done by hand, are recorded in the PR description's *Notes*.
+
+## Non-negotiables
+
+Each rule exists because breaking it produces a failure that tests, as normally written,
+don't catch.
+
+1. **The package imports Django, the standard library and itself. Nothing else.** The
+   optional client libraries (`valkey`, `redis`) are imported in `backends/pubsub.py` and
+   nowhere else. The package never imports `tests` or an example app.
+   `tests/test_boundaries.py` enforces it.
+2. **Client-supplied data is read in exactly two places**: the stream view (`f`, `since`,
+   `dropped`, the `Last-Event-ID` header) and the refresh view (`name`, `key` from the path). Every value is either validated
+   against its format and dropped on failure, or handed to `allowed()` to be authorised.
+   The browser names fragments, never topics, and no HTML travels on the stream. A third
+   reader of client-supplied data needs a decision file.
+3. **One render path.** `render_fragment(fragment)` is the only function that renders a
+   fragment, and every caller emits the wrapper with its `hx-*` and `data-lf-*`
+   attributes. A response without the wrapper works once, and then the fragment is deaf.
+4. **Every publish is `refresh()`**, which defers to `transaction.on_commit(…, robust=True)`.
+   Tests of anything that publishes use `django_capture_on_commit_callbacks(execute=True)`,
+   plus one `transaction=True` test asserting that a rollback publishes nothing: under
+   pytest-django's default `django_db` nothing commits, so a naive test passes for the
+   wrong reason.
+5. **Browser-verify anything that changes a swap, the wrapper, the client script or the
+   stream.** Server tests prove response bodies; they can't see a stale DOM node, a
+   fragment that stopped being subscribed, or a swap that landed nowhere.
+6. **No new runtime dependency, extra, setting, system check or public name without a
+   decision file.** The ones in the spec before 0.1.0 are the starting set, recorded there;
+   the rule applies to every addition. Settings are read in `conf.py` and nowhere else. A feature that adds
+   more than two concepts a user must learn ships as a separate package.
+7. **The honest limit stays true and visible.** A write that doesn't call `refresh()`
+   refreshes nothing — including `QuerySet.update()`, `bulk_create()` and raw SQL. Don't
+   make it look otherwise, and don't delete the test that shows it.
+
+## Conventions
+
+- **Comments state a non-obvious present fact**, in the present tense, in one to three
+  lines, and link to the spec or a decision when the reason is longer. No history ("used
+  to", "was changed in"), no phase numbers: history goes in decision files and commit
+  messages.
+- **Every test that proves a spec rule is marked** with the section it proves, written as
+  the link: `@pytest.mark.spec("stream.md#limits-on-the-connect-path")`.
+- **Write Python 3.12.** Development runs on 3.14; ruff and mypy are pinned to 3.12 so
+  newer syntax fails locally. Annotations are evaluated eagerly on 3.12 and 3.13, so a
+  name used only in annotations must still be importable at runtime unless the module uses
+  `from __future__ import annotations`.
+- **Django templates:** `{# … #}` is single-line only; across two lines it renders as text,
+  with a 200, on every page. Use `{% comment %}…{% endcomment %}` for anything longer. A
+  typo'd `{{ var }}` renders as an empty string, and `{% if a == b %}` doesn't coerce types.
+
+## Traps
+
+Each of these shipped green once and was found some other way.
+
+- **`valkey-py` defaults `socket_timeout` to 5 s** (`redis-py`: `None`). An idle pub/sub
+  subscription dies silently while the stream keeps sending heartbeats. The subscription
+  connection sets `socket_timeout=None` explicitly, whichever library opens it, and a
+  stream ends when its subscription dies. Every other bus command keeps a deadline: a
+  publish without one hangs every request that writes while the bus is stalled.
+- **htmx's `queue:last` and `throttle:` lose the trailing refresh.** The queued request
+  belongs to the element the `outerHTML` swap detaches; `throttle:` is leading-edge only.
+  The client never relies on htmx's queue.
+- **Events from a detached element don't bubble to `document`.** Observe a refresh's
+  completion with a listener on the element itself.
+- **EventSource reports navigating away exactly like a refused stream**, and before
+  `pagehide`. Anything done on `CLOSED` is deferred into a timer that dies with the page.
+- **One stream per page, never per fragment.** Browsers allow ~6 HTTP/1.1 connections per
+  origin across tabs; per-fragment streams leave none for the refresh itself.
+- **uvicorn doesn't serve static files**, and no server test fetches a `<script src>`. Only
+  a browser test notices the client script 404ing.
+- **An annotated count over a relation you also filtered on counts only what survived the
+  filter.** A fragment test must assert the value it shows, not that it rendered.
