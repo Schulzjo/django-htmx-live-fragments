@@ -103,11 +103,12 @@ numbers.
 
 ## Compatibility
 
-- **CI matrix:** Python 3.12–3.15 × Django 5.2 LTS, 6.0, 6.1 × the oldest and newest htmx
-  2.x × Redis 7, Redis 8 and Valkey 8. Python 3.15 is non-blocking until Django declares
-  support for it.
-- **Browser end-to-end tests in Chromium, Firefox and WebKit.** EventSource reconnection
-  and `pagehide` differ between engines.
+- **CI runs three tiers, each over its own axes**, not one cross-product:
+  - the server tests on Python 3.12–3.15 × Django 5.2 LTS, 6.0, 6.1. Python 3.15 is
+    non-blocking until Django declares support for it;
+  - the browser tests in Chromium, Firefox and WebKit × the oldest and newest htmx 2.x.
+    EventSource reconnection and `pagehide` differ between engines;
+  - the bus tests against Redis 7, Redis 8 and Valkey 8, under both client libraries.
 - **Deployment docs verified by deploying from them:** nginx and Caddy with HTTP/2 in
   front of uvicorn, each passing the 10-tabs-in-one-browser test.
 

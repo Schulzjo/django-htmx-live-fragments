@@ -27,8 +27,9 @@ against Valkey and Redis servers, with both clients.
 
 ## Consequences
 
-- About 10 lines of client selection, and a CI matrix twice as wide.
-- `valkey-py` defaults `socket_timeout` to 5 s where `redis-py` defaults to `None`, so every
+- About 10 lines of client selection, and bus tests that run once per client library.
+- The libraries' default `socket_timeout` differs by library, version and constructor
+  (`redis-py` 8: 5 s; `valkey-py` 6: 5 s from `from_url`, `None` otherwise), so every
   long-lived connection sets it explicitly.
 
 ## Evidence

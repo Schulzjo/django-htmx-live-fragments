@@ -129,9 +129,9 @@ deployment docs state them as requirements:
 - `backends/pubsub.py` is the only module that imports either client library.
 
 **The subscription connection sets `socket_timeout=None` explicitly**, whichever library
-is in use. It idles by design, and `valkey-py` defaults the
-timeout to 5 s (`redis-py` to `None`), which silently closes an idle subscription behind a
-stream that keeps sending heartbeats.
+is in use. It idles by design, and both libraries can default the timeout to 5 s
+(`redis-py` 8 always, `valkey-py` 6 when the client is built with `from_url`), which
+silently closes an idle subscription behind a stream that keeps sending heartbeats.
 
 **Every other bus command has a deadline**, because something waits for each one:
 

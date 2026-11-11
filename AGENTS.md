@@ -148,7 +148,8 @@ don't catch.
 
 Each of these shipped green once and was found some other way.
 
-- **`valkey-py` defaults `socket_timeout` to 5 s** (`redis-py`: `None`). An idle pub/sub
+- **Both client libraries can default `socket_timeout` to 5 s** (`redis-py` 8 always,
+  `valkey-py` 6 when built with `from_url`). An idle pub/sub
   subscription dies silently while the stream keeps sending heartbeats. The subscription
   connection sets `socket_timeout=None` explicitly, whichever library opens it, and a
   stream ends when its subscription dies. Every other bus command keeps a deadline: a
