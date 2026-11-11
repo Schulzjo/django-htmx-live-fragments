@@ -73,6 +73,35 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
 
+  bus:
+    runs-on: ubuntu-latest
+    # One job against all three servers, not a server per job of the version matrix.
+    services:
+      redis7:
+        image: redis:7
+        ports: ["16377:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      redis8:
+        image: redis:8
+        ports: ["16378:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      valkey8:
+        image: valkey/valkey:8
+        ports: ["16388:6379"]
+        options: --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+    env:
+      LF_TEST_BUS_URLS: redis7=redis://127.0.0.1:16377/0,redis8=redis://127.0.0.1:16378/0,valkey8=redis://127.0.0.1:16388/0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv sync --locked --no-default-groups --group test
+      # With CI set, a test that finds no server fails, never skips, and one test fails
+      # unless LF_TEST_BUS_URLS names exactly the three servers above.
+      - run: uv run --no-sync pytest -m bus
+
   package:
     runs-on: ubuntu-latest
     steps:
