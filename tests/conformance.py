@@ -3,6 +3,9 @@
 A test that proves a spec rule is marked with the section it proves, written as the link
 to it from `docs/spec/`: `@pytest.mark.spec("stream.md#limits-on-the-connect-path")`.
 Loaded as a pytest plugin by `tests/conftest.py`. See docs/spec/index.md#conformance.
+
+The parser reads the Markdown the spec uses, not all of Markdown: a heading is `#`s at the
+start of a line, without `_emphasis_` or HTML, and a fence is not inside a blockquote.
 """
 
 import re
@@ -15,24 +18,25 @@ import pytest
 SPEC = Path(__file__).resolve().parent.parent / "docs" / "spec"
 
 HEADING = re.compile(r"#{1,6} +(?P<title>.+?)(?: +#+)?")
-FENCE = re.compile(r" {0,3}(?P<fence>`{3,}|~{3,})")
+# A backtick fence's info string holds no backtick: "```code``` in prose" opens nothing.
+FENCE = re.compile(r" {0,3}(?P<fence>`{3,}(?=[^`]*$)|~{3,})")
 INLINE_LINK = re.compile(r"\[(?P<text>[^\]]*)\]\([^)]*\)")
 NOT_IN_AN_ANCHOR = re.compile(r"[^\w\- ]")
 
 
-def prose_lines(text: str) -> Iterator[str]:
-    """The lines of a Markdown file outside its fenced code blocks.
+def prose_lines(text: str) -> Iterator[tuple[int, str]]:
+    """The lines of a Markdown file outside its fenced code blocks, with their numbers.
 
     A `# comment` in a Python block is not a heading, and a link in a block is not a link.
     """
     fence: str | None = None
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), start=1):
         match = FENCE.match(line)
         if fence is None:
             if match:
                 fence = match["fence"]
             else:
-                yield line
+                yield number, line
         elif match and match["fence"].startswith(fence) and not line.strip().strip(fence[0]):
             fence = None
 
@@ -48,7 +52,7 @@ def anchors(text: str) -> set[str]:
     """Every heading anchor in a Markdown file. A repeated heading gets `-1`, `-2`, …"""
     found: set[str] = set()
     seen: dict[str, int] = {}
-    for line in prose_lines(text):
+    for _, line in prose_lines(text):
         heading = HEADING.fullmatch(line)
         if heading is None:
             continue

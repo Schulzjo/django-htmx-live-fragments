@@ -13,8 +13,8 @@ from tests.conformance import sections
 pytestmark = pytest.mark.spec("index.md#conformance")
 
 LINK = re.compile(r"\]\((?P<target>[^)\s]+)\)")
-# The inner run loads the plugin under test and none of the outer session's: pytest-django
-# would set the test environment up a second time, inside the session that already has.
+# The inner run loads the plugin under test without pytest-django, which would set the test
+# environment up a second time, and without pytest-asyncio, which warns with no ini file.
 PLUGIN = ("-p", "tests.conformance", "-p", "no:django", "-p", "no:asyncio", "-p", "no:cacheprovider")
 
 
@@ -102,19 +102,26 @@ def test_a_repeated_heading_is_numbered() -> None:
 
 def test_the_spec_has_sections() -> None:
     assert "index.md#conformance" in sections()
-    assert not any(section.endswith("#chat/topics.py") or "chattopicspy" in section for section in sections())
+    assert not any("chattopicspy" in section for section in sections())
 
 
-def test_every_link_between_spec_sections_resolves() -> None:
+def test_inline_code_at_the_start_of_a_line_opens_no_code_block() -> None:
+    text = "```inline``` is code\n\n## After\n"
+
+    assert anchors(text) == {"after"}
+
+
+def test_every_link_inside_the_spec_resolves() -> None:
     broken = []
     for path in sorted(SPEC.glob("*.md")):
-        for number, line in enumerate(prose_lines(path.read_text(encoding="utf-8")), start=1):
+        for number, line in prose_lines(path.read_text(encoding="utf-8")):
             for link in LINK.finditer(line):
-                file, hash_, name = link["target"].partition("#")
-                if "://" in file or "/" in file or not hash_:
+                target = link["target"]
+                if "://" in target or target.startswith(("../", "mailto:")):
                     continue
-                target = f"{file or path.name}#{name}"
-                if target not in sections():
-                    broken.append(f"{path.name}: {link['target']} (prose line {number})")
+                file, hash_, name = target.partition("#")
+                found = f"{file or path.name}#{name}" in sections() if hash_ else (SPEC / file).is_file()
+                if not found:
+                    broken.append(f"{path.name}:{number}: {target}")
 
     assert broken == []
