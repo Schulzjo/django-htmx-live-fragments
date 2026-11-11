@@ -44,3 +44,12 @@ TEMPLATES = [
         },
     },
 ]
+
+# Errors and warnings go to stderr, where pytest shows them with the test that failed, also
+# from the server the browser tests run against. Django's default mails them when not DEBUG.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {"stderr": {"class": "logging.StreamHandler"}},
+    "loggers": {"django": {"handlers": ["stderr"], "level": "WARNING"}},
+}

@@ -16,6 +16,7 @@ uv run pytest tests/test_package.py::test_system_checks_pass   # one test
 uv run playwright install                # once: the browsers the browser tests drive
 uv run pytest -m browser                 # the browser tests, in Chromium
 uv run pytest -m browser --browser firefox --browser webkit    # in the other engines
+uv run pytest -m browser tests/browser/test_harness.py         # one file: -m browser is always needed
 uv run ruff check . --fix                # lint, with fixes
 uv run ruff format .                     # format (also formats Python blocks in Markdown)
 uv run mypy                              # type-check src/ and tests/, strict
