@@ -94,6 +94,17 @@ new, later-dated file that supersedes the old one.
    locally and their findings are fixed on the branch. A finding deliberately left unfixed,
    and a browser check done by hand, are recorded in the PR description's *Notes*.
 
+**Reviewing the spec as a whole** follows the cycle in [`.claude/spec-review.md`](.claude/spec-review.md):
+three phases in a fixed order (`/spec-review-correctness`, `/spec-review-buildable`,
+`/spec-review-simplify`). A phase is one wide review by parallel reviewers with fixed
+assignments, the maintainer's decision on every finding, `/spec-fix` for the fixes, and
+`/spec-verify-fix`, which checks only what the fixes changed; the phase ends when that
+check brings no new blocker or major that happens in normal use, and at the latest after
+the second check, with what is left recorded as known risks for the implementation. Each
+review and each check runs in a new session.
+Findings and decisions live in `.reviews/ledger.md`, the outside behaviour the spec relies
+on in `.reviews/assumptions.md`; both stay local.
+
 ## Non-negotiables
 
 Each rule exists because breaking it produces a failure that tests, as normally written,

@@ -26,5 +26,7 @@ test-results/
 
 # LLM workflow: plans are recorded in PR descriptions, not in the tree
 .plans/
+# LLM workflow: spec review findings and the maintainer's decisions on them
+.reviews*/
 .claude/settings.local.json
 .claude/agent-memory/
