@@ -114,11 +114,11 @@ don't catch.
    optional client libraries (`valkey`, `redis`) are imported in `backends/pubsub.py` and
    nowhere else. The package never imports `tests` or an example app.
    `tests/test_boundaries.py` enforces it.
-2. **Client-supplied data is read in exactly two places**: the stream view (`f`, `since`,
-   `dropped`, the `Last-Event-ID` header) and the refresh view (`name`, `key` from the path). Every value is either validated
-   against its format and dropped on failure, or handed to `allowed()` to be authorised.
-   The browser names fragments, never topics, and no HTML travels on the stream. A third
-   reader of client-supplied data needs a decision file.
+2. **Client-supplied data is read in exactly two places**, the stream view and the refresh
+   view, and every value is validated or handed to `allowed()`
+   ([`security.md`](docs/spec/security.md#trust-model) lists the values). The browser
+   names fragments, never topics, and no HTML travels on the stream. A third reader of
+   client-supplied data needs a decision file.
 3. **One render path.** `render_fragment(fragment)` is the only function that renders a
    fragment, and every caller emits the wrapper with its `hx-*` and `data-lf-*`
    attributes. A response without the wrapper works once, and then the fragment is deaf.
@@ -159,12 +159,15 @@ don't catch.
 
 Each of these shipped green once and was found some other way.
 
-- **Both client libraries can default `socket_timeout` to 5 s** (`redis-py` 8 always,
-  `valkey-py` 6 when built with `from_url`). An idle pub/sub
-  subscription dies silently while the stream keeps sending heartbeats. The subscription
-  connection sets `socket_timeout=None` explicitly, whichever library opens it, and a
-  stream ends when its subscription dies. Every other bus command keeps a deadline: a
-  publish without one hangs every request that writes while the bus is stalled.
+- **The client libraries' defaults hide a dropped subscription or break an idle one.**
+  Retries let a client reconnect and resubscribe by itself, so the listener never sees
+  the drop and the publishes lost in it are never caught up; a default `socket_timeout`
+  ends a quiet subscription. Which library, version and constructor does which is in
+  [`backends.md`](docs/spec/backends.md#pubsubbackend-and-its-client-libraries). The
+  subscription connection sets `socket_timeout=None` and no retries explicitly, whichever
+  library opens it, and a stream ends when its subscription dies. Every other bus command keeps a deadline, and so does each step of
+  the listener's connect: a publish without one hangs every request that writes while the
+  bus is stalled, and a connect without one hangs the listener for good.
 - **htmx's `queue:last` and `throttle:` lose the trailing refresh.** The queued request
   belongs to the element the `outerHTML` swap detaches; `throttle:` is leading-edge only.
   The client never relies on htmx's queue.
@@ -172,8 +175,9 @@ Each of these shipped green once and was found some other way.
   completion with a listener on the element itself.
 - **EventSource reports navigating away exactly like a refused stream**, and before
   `pagehide`. Anything done on `CLOSED` is deferred into a timer that dies with the page.
-- **One stream per page, never per fragment.** Browsers allow ~6 HTTP/1.1 connections per
-  origin across tabs; per-fragment streams leave none for the refresh itself.
+- **One stream per page, never per fragment.** Per-fragment streams use up the browser's
+  HTTP/1.1 connections per origin and leave none for the refresh itself
+  ([`backends.md`](docs/spec/backends.md#what-a-backend-does), "the limits").
 - **uvicorn doesn't serve static files**, and no server test fetches a `<script src>`. Only
   a browser test notices the client script 404ing.
 - **An annotated count over a relation you also filtered on counts only what survived the

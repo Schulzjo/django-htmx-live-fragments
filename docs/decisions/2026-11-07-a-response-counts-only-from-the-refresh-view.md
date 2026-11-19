@@ -43,12 +43,21 @@ the view:
 
 - Removal needs the refresh view's own word for it. A misbehaving proxy can make a
   fragment stale, never make it disappear.
+- A marked 403 or 404 is an answer, not an error. htmx treats every 4xx as one by
+  default, so the client clears htmx's error flag for these two: an app's
+  `htmx:responseError` handler and htmx's logging see failures, not gone fragments. The
+  browser still logs the request's 403 or 404 itself: Chromium and WebKit print it to the
+  console as an error, which a test asserting a clean console must allow.
 - A proxy that strips the header makes every refresh a failure: fragments are marked
   stale and nothing is swapped. That is loud, and the safe direction; the deployment
   tests catch it.
 - One concept, in the budget's "rarely touched" row: an operator debugging a proxy
   needs the header's name.
 - Verify mode ends its check on an unmarked response too, as on a non-200.
+- htmx acts on a response's `HX-Redirect`, `HX-Refresh`, `HX-Location` and `HX-Trigger`
+  before `htmx:beforeSwap`, so those headers are honoured on an unmarked response too, as
+  on every htmx request of the app. A middleware that answers an expired session with
+  `HX-Redirect` sends the tab to its login page.
 
 ## Evidence
 

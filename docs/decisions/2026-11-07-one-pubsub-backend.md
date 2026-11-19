@@ -28,13 +28,14 @@ against Valkey and Redis servers, with both clients.
 ## Consequences
 
 - About 10 lines of client selection, and bus tests that run once per client library.
-- The libraries' default `socket_timeout` differs by library, version and constructor
-  (`redis-py` 8: 5 s; `valkey-py` 6: 5 s from `from_url`, `None` otherwise), so every
-  long-lived connection sets it explicitly.
+- The libraries' defaults for `socket_timeout` and for retries differ by library, version
+  and constructor, and some of them end a quiet subscription or hide a dropped one. So the
+  subscription connection sets both explicitly.
 
 ## Evidence
 
-The package uses only `PUBLISH`, `SUBSCRIBE`/`UNSUBSCRIBE`, `PING`, `SET … EX` and `MGET`,
-sending the publisher's commands in one pipeline: the oldest and most stable part of the
+The package uses only `PUBLISH`, `SUBSCRIBE`/`UNSUBSCRIBE`, `PING`, `GET`, `SET` (with and
+without `EX`), `MGET` and `MULTI`/`EXEC`,
+sending the publisher's commands in one transaction: the oldest and most stable part of the
 protocol, which is the last thing the two servers would diverge on. Both client libraries
 are MIT-licensed; the licensing question concerns the Redis *server*.

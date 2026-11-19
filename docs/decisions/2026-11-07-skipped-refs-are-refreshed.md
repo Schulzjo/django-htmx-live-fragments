@@ -21,7 +21,8 @@ healthy.
 ## Decision
 
 The stream lists every ref it skipped in its catch-up `refresh` frame, next to the refs
-published since `since`. The client refreshes them like any other ref; the refresh view
+published since `since`, or covers them with the `refresh-all` that replaces that frame
+when catch-up is impossible. The client refreshes them like any other ref; the refresh view
 answers 403 or 404, and the client's ordinary gone path removes the fragment (or, if
 `lf:gone` is cancelled, marks it `data-lf-gone` and stops subscribing to it).
 
@@ -62,8 +63,9 @@ counts as new, so the new stream catches up from the moment that refresh was fet
 - One extra request per skipped ref per connect. A healthy page skips none, so a connect
   on a page whose data didn't change still issues zero refreshes.
 - A ref skipped at connect whose `allowed()` is true again by the time the client fetches
-  it swaps in normally, and is subscribed by a handover within 10 s, which also catches up
-  any publish in between.
+  it swaps in normally, and is subscribed by a handover, which also catches up any
+  publish in between: within 10 s the first time, and later, up to 5 minutes, while
+  skipped refs keep coming back on consecutive streams.
 - The warning frame carries a third key. It names only refs the browser sent, so it tells
   a forged request nothing the catch-up frame doesn't.
 - A fragment whose `allowed()` is false for the stream and true for the refresh view costs

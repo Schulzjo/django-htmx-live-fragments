@@ -13,11 +13,15 @@ any process (web, worker, cron)           web worker process (uvicorn), 1 of W
                                             └────────────────────────────────────┘
 ```
 
-- **No process or thread per client.** Each open tab is one coroutine and one socket in
-  some worker; while idle it holds no thread and no database connection.
+- **No process per client, and no working thread.** Each open tab is one coroutine and
+  one socket in some worker, and one idle thread: Django's ASGI handler gives every
+  request a thread for its sync code (middleware, `allowed()`, `refresh_on()`) and
+  keeps it until the response ends, which for a stream is when the stream ends. The
+  thread sleeps after the connect; an open stream uses no CPU and holds no database
+  connection.
 - **Publishing** sends one small message to the bus, from any process, without the
   fragment registry.
-- **Subscribing:** each web worker has one listener holding one bus connection, subscribed
+- **Subscribing:** each web worker has one listener holding one subscription connection, subscribed
   to the union of its streams' topics (refcounted: subscribed with the first stream that
   needs a topic, unsubscribed after the last). It puts each arriving topic into every
   matching stream's queue.
@@ -25,8 +29,13 @@ any process (web, worker, cron)           web worker process (uvicorn), 1 of W
   refreshes to any worker. No sticky sessions are needed, because the bus connects all
   workers.
 - **The limits, in the order you meet them:** the browser's ~6 HTTP/1.1 connections per
-  origin (use HTTP/2 at the edge), file descriptors per worker (`ulimit -n`), memory per
-  stream (tens of KB), and above all the **refresh load**, which sizes a deployment more
+  origin, shared across tabs, which is why HTTP/2 between the browser and the edge is
+  required: over HTTP/1.1 each tab's stream holds one, so from the 6th tab of an origin
+  no refresh or page load of it gets a connection, in any tab, in Chromium and Safari,
+  and a handover needs one more for a moment. Where HTTP/1.1 can't be avoided (uvicorn
+  alone, in development), keep to four tabs. Then file descriptors per worker (`ulimit -n`), threads
+  per worker (one per open stream: `ulimit -u`, a container's `pids` limit), memory per
+  stream (tens of KB, its thread included), and above all the **refresh load**, which sizes a deployment more
   than the number of connections does:
 
   > refresh load ≈ writes per second to a topic × viewers of that topic × fragments on
@@ -53,7 +62,7 @@ CLOSED = object()  # the listener stopped: the subscription is dead
 
 
 class Subscription:
-    queue: asyncio.Queue[str | object]  # topics that fired, or a marker; bounded (1,000)
+    queue: asyncio.Queue[str | object]  # topics that fired, or a marker; bounded (QUEUE_SIZE)
 
     async def close(self) -> None: ...
 ```
@@ -61,7 +70,10 @@ class Subscription:
 `publish` records the topic's time for `LAST_PUBLISHED_TTL` before it sends
 ([stream.md](stream.md#the-stream-view), catch-up order). A queue that overflows is
 emptied and gets `REFRESH_ALL`. The markers are objects, not strings, so no topic can be
-mistaken for one. The interface never assumes one bus connection per subscriber, which is
+mistaken for one. `subscribe` raises when it can't subscribe (the bus unreachable or
+stalled), and one that raises or is cancelled, as the stream view's `CONNECT_TIMEOUT` cancels it,
+leaves no topic counted. `close()` never raises and may be called more than once: a
+stream calls it on every way out, after `CLOSED` and while the bus is down too. The interface never assumes one bus connection per subscriber, which is
 what lets one listener per process serve thousands of streams.
 
 **Why:** [catch-up on connect](../decisions/2026-11-07-catch-up-on-connect.md), [an id claims only what the stream can vouch for](../decisions/2026-11-07-an-id-claims-only-what-the-stream-can-vouch-for.md)
@@ -70,21 +82,40 @@ what lets one listener per process serve thousands of streams.
 
 | Backend | Use | Shape |
 |---|---|---|
-| `django_live_fragments.backends.memory.MemoryBackend` (the default) | one process: development, tests | last-published times in a dict; no gaps, since there is no bus to lose. In `DEBUG` it logs a publish that reached no subscriber |
-| `django_live_fragments.backends.pubsub.PubSubBackend` | more than one process | one listener task and one bus connection per process, and a sync publisher; the list below |
+| `django_live_fragments.backends.memory.MemoryBackend` (the default) | one process: development, tests | last-published times in a dict, each kept for `LAST_PUBLISHED_TTL` as on the bus, which a restart loses. So `last_gap()` is the moment the backend was created, less `CATCH_UP_MARGIN`: a `since` from before the process started gets `refresh-all`, and a page rendered after it doesn't (one process has no clock skew and no slow send to allow for). In `DEBUG` it logs a publish that reached no subscriber |
+| `django_live_fragments.backends.pubsub.PubSubBackend` | more than one process | one listener task and one subscription connection per process, command connections for the reads and writes a subscribed connection refuses, and a sync publisher; none of them grows with the number of streams; the list below |
 
 `PubSubBackend`:
 
 - **subscribes** with refcounted `SUBSCRIBE`/`UNSUBSCRIBE`, and fans out to per-connection
   queues;
-- **reconnects** with backoff, then records the last bus gap and sends refresh-all to
-  every connection, logging the loss once and the reconnect once
-  ([settings.md](settings.md#logging)); on every connect it checks the bus's marker and records a gap if it
-  is absent ([stream.md](stream.md#stream-lifecycle));
+- **reconnects** after any exception in the listener, a dropped connection and a missed
+  `PING` reply included: the first attempt at once, each next one after a random delay up
+  to a bound that doubles from `RECONNECT_BACKOFF`'s first value to its cap
+  ([settings.md](settings.md#module-constants)). An attempt under way when the bus
+  returns fails within `PUBLISH_TIMEOUT` ([below](#pubsubbackend-and-its-client-libraries)),
+  so **the listener is back at most the cap plus `PUBLISH_TIMEOUT` (7 s), plus one
+  connect, after the bus is**. It logs the loss once and the
+  reconnect once ([settings.md](settings.md#logging));
+- **connects**, the first time and every time again, in this order: subscribes every
+  topic it serves and waits for the bus to confirm each; checks the bus's marker and
+  records a gap if it is absent ([stream.md](stream.md#stream-lifecycle)), and after a
+  reconnect records the last bus gap anyway; sends a `PING` at once and waits for its
+  reply, which starts the confirmed time on this connection
+  ([wire-format.md](wire-format.md#time)). Only then does any `subscribe` return, so the
+  confirmed time always exists and never predates the connection, and
+  after a reconnect does every connection get `refresh-all`;
+- **stops** only when its task is cancelled (its event loop closing, at shutdown or at the
+  end of a test). It then puts `CLOSED` in every subscription's queue. The next
+  `subscribe` starts a new listener, as does a `subscribe` on another event loop than the
+  listener's;
 - **publishes** through a fork-safe sync publisher (one client per pid): `SET … EX` +
-  `PUBLISH` in one pipeline ([wire-format.md](wire-format.md#frames));
-- **sets no timeout on the subscription**, checks its liveness itself, and puts a deadline
+  `PUBLISH` in one transaction ([wire-format.md](wire-format.md#frames));
+- **sets no timeout and no retries on the subscription**, bounds its connect and checks its liveness itself, and puts a deadline
   on every other command ([below](#pubsubbackend-and-its-client-libraries)).
+
+**One backend per process.** `get_backend()` builds it from the settings on first use, and
+again after `LIVE_FRAGMENTS` changes (`override_settings` in a test).
 
 With more than one worker process, `MemoryBackend` silently breaks: a publish in one
 worker never reaches streams on another. No check can count worker processes, so a deploy
@@ -106,11 +137,14 @@ deployment docs state them as requirements:
   (`/0`, `/1`), while the stored times respect it. Two projects, or staging and
   production, on one Valkey or Redis server would trigger each other's refreshes but catch
   up only from their own times.
-- **No eviction of the package's keys.** A `volatile-*` policy evicts keys with an expiry
-  first, and every `lf:last:*` key has one; catch-up then misses those publishes. An
+- **No eviction of the package's keys.** A `volatile-*` policy evicts only keys with an
+  expiry, and every `lf:last:*` key has one; catch-up then misses those publishes. An
   `allkeys-*` policy can also evict the marker, `lf:alive`, which costs a needless
   `refresh-all`. Use
-  `maxmemory-policy noeviction`, or enough memory that eviction never starts.
+  `maxmemory-policy noeviction`, or enough memory that eviction never starts, and monitor
+  the bus's memory: a full bus under `noeviction` refuses every publish, each logged as an
+  `ERROR`, and their fragments stay stale until their topics are published again
+  ([acceptance.md](acceptance.md#the-freshness-invariant), first exception).
 - **No cluster mode.** Catch-up reads many keys in one `MGET`, which a Valkey or Redis
   Cluster refuses when the keys live on different nodes. A single server is supported.
 
@@ -118,39 +152,66 @@ deployment docs state them as requirements:
 
 - **Extras:** `pip install django-htmx-live-fragments[valkey]` installs `valkey`, and
   `[redis]` installs `redis`. The docs lead with Valkey.
-- **Picking the client:** at first use the backend imports `valkey` if it's installed,
-  else `redis`, else it raises `ImproperlyConfigured` naming both extras. To force one
-  while both are installed, point `BACKEND` at a one-line subclass that sets
-  `client_library = "redis"`.
+- **Picking the client:** `client_library` is `None` by default, which picks `valkey` if
+  it's installed, else `redis`. To force one while both are installed, point `BACKEND` at
+  a one-line subclass that sets `client_library = "valkey"` or `"redis"`. The backend
+  imports the library when it is built, and raises `ImproperlyConfigured` naming the
+  extra to install if it is missing. The system check that `BACKEND` is importable picks
+  the client the same way, so a missing extra fails `manage.py check`
+  ([settings.md](settings.md#system-checks)).
 - **URLs:** `valkey://`, `valkeys://`, `redis://` and `rediss://` are all accepted; the
-  scheme is rewritten for the client in use.
+  scheme is rewritten for the client in use. `unix://` is passed on as it is, and any
+  other scheme raises `ImproperlyConfigured`.
 - **The two clients' APIs are identical** (`valkey-py` is a fork of `redis-py`), so one
   backend serves both.
 - `backends/pubsub.py` is the only module that imports either client library.
 
-**The subscription connection sets `socket_timeout=None` explicitly**, whichever library
-is in use. It idles by design, and both libraries can default the timeout to 5 s
-(`redis-py` 8 always, `valkey-py` 6 when the client is built with `from_url`), which
-silently closes an idle subscription behind a stream that keeps sending heartbeats.
+**The subscription connection sets `socket_timeout=None` and turns retries off**
+(`retry=Retry(NoBackoff(), 0)`), whichever library and constructor is in use, because the
+listener must see every drop of it as an error, and sets both after parsing
+`BACKEND_URL`:
 
-**Every other bus command has a deadline**, because something waits for each one:
+- It idles by design, and both libraries can default the timeout to 5 s (`redis-py` 8
+  always; `valkey-py` 6.1 and later for the asyncio client always, for the sync client
+  when it is built with `from_url`). `valkey-py` then raises on a subscription quiet for
+  5 s, and the listener would reconnect, and send `refresh-all`, every 5 s on a quiet
+  site.
+- `redis-py` built with its constructor (`Redis(host=…)`) retries by default: on a dropped
+  subscription connection it reconnects and resubscribes by itself, so no gap is recorded,
+  no `refresh-all` is sent, and the publishes made in between are lost.
+- Even with no retries, `redis-py` reconnects a `PubSub` once more before it raises, so
+  the listener closes the `PubSub` that raised before it reconnects; otherwise each drop
+  leaves one more subscription connection open.
+- Both libraries' `from_url` let an option in the URL's query string win over a keyword
+  argument, so `?socket_timeout=5` in `BACKEND_URL` would bring the timeout back.
+
+**Every other bus command has a deadline**, because something waits for each one. A
+command that fails at once with a connection error is sent once more on a new connection,
+within the same deadline: servers with `timeout` set, and proxies, close command
+connections that idle, and `redis-py`'s asyncio client fails the first command on such a
+connection instead of reconnecting.
 
 - A publish blocks the thread that committed (a request, a task) for at most
-  `PUBLISH_TIMEOUT` (2 s) in total: connecting, sending and waiting for the reply, the
+  `PUBLISH_TIMEOUT` in total: connecting, sending and waiting for the reply, the
   client library's retries included. Past that it fails, and `refresh()` logs it
   ([publishing.md](publishing.md)). Without a deadline, a stalled bus would hang every
   request that writes.
 - A connect's subscribe and its reads (the last-published times and the last bus gap)
-  share the stream view's 5 s limit ([stream.md](stream.md#the-stream-view)).
-- The listener's check of the marker and its write of the last bus gap each fail after
-  `PUBLISH_TIMEOUT` and count as a failed connect: the listener tries again, sends no
-  `refresh-all` until the gap is recorded, and no `subscribe` returns before the marker
-  has been checked, so a connect that reads the gap reads it after it was written.
+  share `CONNECT_TIMEOUT` ([stream.md](stream.md#the-stream-view)).
+- Each step of the listener's connect (opening the subscription connection, the
+  confirmations of its `SUBSCRIBE`, the check of the marker, the write of the last bus gap,
+  the reply to its first `PING`) fails after `PUBLISH_TIMEOUT` and counts as a failed
+  connect, and the listener tries again. The confirmations fail when none has arrived for
+  `PUBLISH_TIMEOUT`: their number grows with the topics, and a bus that keeps confirming
+  is answering. With no socket timeout, a step on a path that
+  drops traffic would otherwise wait forever, also after the path recovers. Since no
+  `subscribe` returns before the marker has been checked, a connect that reads the gap
+  reads it after it was written.
 
 **With no timeout, the listener checks liveness itself.** A connection that stops
 answering without closing (a stalled proxy, a half-open TCP connection) would otherwise
 block it forever, and the libraries' `health_check_interval` sends a `PING` without a
-deadline for the reply. So the listener sends `PING` every 10 s and reconnects when no
-reply arrives within 10 s.
+deadline for the reply. So the listener sends `PING` every `LIVENESS_INTERVAL` and
+reconnects when no reply arrives within it.
 
 **Why:** [one pub/sub backend](../decisions/2026-11-07-one-pubsub-backend.md)

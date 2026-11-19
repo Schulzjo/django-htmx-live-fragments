@@ -17,7 +17,7 @@ At each call site a name should say who is speaking, when, and what will visibly
 - `{% live_fragments_js %}` loads the client.
 - `key` means only the per-instance key, never the registry name.
 - "Topic" is a word in the docs, never a name in the API.
-- Handle, token, transport, wrapper, coalesce and catch-up are internal terms and stay out
+- Transport, wrapper, coalesce and catch-up are internal terms and stay out
   of user docs. `backend` is the one infrastructure word users see.
 
 ## Alternatives

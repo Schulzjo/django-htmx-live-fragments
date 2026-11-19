@@ -122,9 +122,9 @@ browser moves each `<div>` wrapper out of the table, with no error
 ([fragments.md](fragments.md#livefragment)).
 
 Use pattern B when item edits are frequent, membership changes rare, and the list well
-inside the limits on the connect path (200 refs, and a 6,000-byte URL: about 100 refs with
-UUID keys): in practice up to about 100 items with integer keys, 50 with UUIDs. A longer
-list needs pattern A or pagination ([stream.md](stream.md#limits-on-the-connect-path)). Membership changes cost
+inside the limits on the connect path ([stream.md](stream.md#limits-on-the-connect-path)):
+in practice up to about 100 items with integer keys, 50 with UUIDs. A longer
+list needs pattern A or pagination. Membership changes cost
 more in B: each changes the fragment set on every viewer's page, and each handover re-runs
 `allowed()` and `refresh_on()` for every card. Keep **one level of nesting**, a container
 of items; deeper nesting works, but every container refresh re-renders everything inside
@@ -134,7 +134,7 @@ it.
 
 The refresh view receives only the name and the key, never the page's query string, so a
 list's state lives in the key (`key="7-open-p2"`, parsed in a `cached_property`) or on the
-server (the user's saved filter or search). The key format `[A-Za-z0-9_-]{1,64}`
+server (the user's saved filter or search). The key format
 ([wire-format.md](wire-format.md#refs-and-keys)) covers simple filters, not free text.
 Carrying the page's query parameters into the refresh is a possible later extension.
 
@@ -251,8 +251,8 @@ document.addEventListener("htmx:beforeCleanupElement", (e) => {
 
 In option A, `getInstanceByDom` finds nothing on the new element, so a new chart is
 created and the cleanup handler disposes the old one. In option B it finds the preserved
-instance and updates it. A gone fragment (403 or 404) is removed with `htmx.remove()`, so
-cleanup runs and its chart is disposed.
+instance and updates it. A gone fragment (403 or 404) is removed with a `delete` swap
+([client.md](client.md#results)), so cleanup runs and its chart is disposed.
 
 ## htmx inside a fragment
 
@@ -271,7 +271,8 @@ both directions:
 
 - **A refresh ignores the page's values.** With `<body hx-target="#main">`, a refresh
   still replaces the fragment in place. A page-level `hx-confirm` asks nothing, and a
-  page-level `hx-push-url` leaves the address bar alone.
+  page-level `hx-push-url` leaves the address bar alone. The `response-targets`
+  extension is the exception (below).
 - **An element inside a fragment doesn't see the page's values either.** It takes htmx's
   defaults (swap its own `innerHTML`, no confirmation, no URL change) unless it sets the
   attribute itself, or an element between it and the fragment's edge does.
@@ -300,6 +301,15 @@ calls `refresh()`, and the fragment refreshes for everyone, the user who clicked
 
 A page-level CSRF header (`<body hx-headers='{"X-CSRFToken": "…"}'>`) passes through, so
 such a button needs nothing more.
+
+**One limit: htmx's `response-targets` extension.** `hx-ext` passes through, and the
+extension's `hx-target-*` attributes (`hx-target-error`, `hx-target-404`, `hx-target-5*`)
+are not among the nine. Where the extension is active and such an attribute sits on an
+ancestor of a fragment, it also receives the fragment's failed and gone refreshes: the
+response replaces the element the attribute names, by the wrapper's `outerHTML` swap, so
+an empty 403 removes it. The fragment itself is handled as usual
+([client.md](client.md#results)). Set `hx-target-*` on the forms that need it, not on
+an element around a fragment.
 
 **Why:** [the wrapper is closed to htmx inheritance](../decisions/2026-11-07-the-wrapper-is-closed-to-htmx-inheritance.md)
 

@@ -150,10 +150,9 @@ wrong exactly where it matters — aggregates, permissions, joins.
 
 - Python 3.12+
 - Django 5.2 LTS, 6.0 or 6.1
-- htmx 2.x on the page
-- An ASGI server
-- `request` in the template context (the `request` context processor, or
-  `render(request, …)`)
+- htmx 2.0.4 or a later 2.x on the page
+- An ASGI server, with HTTP/2 between the browser and the server or its proxy
+- Templates rendered with the request (`render(request, …)`)
 - For more than one process: Valkey or Redis
 
 ## Documentation

@@ -27,7 +27,7 @@ the backstop for anything the `except` doesn't reach.
 | The transaction rolls back (an exception, or `set_rollback`) | nothing is sent |
 | No transaction is open (autocommit: a script, a webhook, a Celery task) | sent **immediately**, since every query has already committed |
 | Twice for one topic in one transaction | sent twice, so a viewer may re-render twice: the client bounds refreshes per ref but doesn't drop the second |
-| The send fails (the bus is down), or gets no reply within `PUBLISH_TIMEOUT` (2 s; the bus is stalled) | logged at `ERROR` on the `django_live_fragments` logger, naming the topic; the request still completes, delayed by at most 2 s per publish ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)) |
+| The send fails (the bus is down), or gets no reply within `PUBLISH_TIMEOUT` (the bus is stalled) | logged at `ERROR` on the `django_live_fragments` logger, naming the topic; the request still completes, delayed by at most `PUBLISH_TIMEOUT` per publish ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)) |
 
 **After commit**, because a browser told earlier would re-fetch before the new row is
 visible, render the *old* state, and never be told again.
@@ -47,7 +47,7 @@ visible, render the *old* state, and never be told again.
 - From async code: `await sync_to_async(refresh)(topic)`. With no transaction open, the
   publish runs at once, and it's a blocking network call.
 - While the bus is stalled, each publish waits out its deadline, so a transaction that
-  calls `refresh()` for five topics delays its request by up to 10 s.
+  calls `refresh()` for five topics delays its request by up to five times `PUBLISH_TIMEOUT`.
 - In tests, pytest-django's default `django_db` never commits, so the callback never runs.
   Use `django_capture_on_commit_callbacks(execute=True)`.
 - In `DEBUG`, the in-memory backend logs a publish that reached no subscriber, which
@@ -74,7 +74,9 @@ def move_card(card, to_board):
 
 The function knows the intent, so both topics are right; the calls sit inside the
 transaction `on_commit` waits for; and a test of `move_card` can assert what was
-published. This is the recommended pattern. The package ships no signal receivers and no
+published, by patching `refresh` where the service imports it
+(`mock.patch("board.services.refresh")`) and checking its calls. This is the recommended
+pattern. The package ships no signal receivers and no
 model hooks.
 
 **Why:** [`refresh()` is the only publishing call](../decisions/2026-11-07-refresh-is-the-only-publishing-call.md)

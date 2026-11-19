@@ -1,11 +1,11 @@
-# The client keeps the stream URL under 6 KB, and reports what it left out
+# The client keeps the stream URL under 6,000 bytes, and reports what it left out
 
 Status: accepted · Supersedes: — · Superseded by: — · Revisit: a proxy in a supported deployment with a request-line limit under 6 KB
 
 ## Context
 
 EventSource can only `GET`, so the refs a stream subscribes to travel in its URL. With
-integer keys a ref is about 30 bytes, and the ref cap (200) fits easily. A key is
+integer keys and a short name a ref is about 25 bytes, and the ref cap (200) fits. A key is
 `str(value)`, so a UUID travels as its 36-character text form, not its 16 bytes: `&f=`
 (3) + `chat.messages` (13) + `%3A`, the percent-encoded `:` (3) + the UUID (36) makes a
 ref about 55 bytes, and 200 refs an 11 KB URL. nginx's default `large_client_header_buffers` refuses a request
@@ -16,9 +16,9 @@ it forever with backoff, and no fragment on the page is live.
 ## Decision
 
 - The client builds the stream URL from the page's refs in DOM order and stops before the
-  URL exceeds **6,000 bytes**, encoded. The refs that don't fit aren't subscribed.
+  URL, `dropped=<n>` included, exceeds **6,000 bytes**, encoded. The refs that don't fit aren't subscribed.
 - When it leaves refs out, it logs them with `console.error` and adds `dropped=<n>` to
-  the URL. The stream view validates `dropped` as a non-negative integer, ignores it
+  the URL. The stream view validates `dropped` in the format of `since`, ignores it
   otherwise, and includes it in the server's over-limit `WARNING` line. It changes nothing
   else.
 - `MAX_REFS` (200) bounds the work per connection, on the server; it doesn't bound the

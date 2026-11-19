@@ -44,7 +44,8 @@ shape.
 - One concept, rarely touched: `tag`.
 - The package checks the name's format, not whether the element suits its parent or can
   hold content. `html`, `head`, `body` and `title` can't be a fragment: htmx parses a
-  response that starts with one of them as a document.
+  response that starts with `html` or `body` as a document, strips a `head` element
+  before parsing, and turns a `title` at the root into the page's title.
 - Verify mode parses the response it fetches inside a `<template>`, as htmx does: parsed
   inside a `<div>`, a `<tr>` is dropped.
 

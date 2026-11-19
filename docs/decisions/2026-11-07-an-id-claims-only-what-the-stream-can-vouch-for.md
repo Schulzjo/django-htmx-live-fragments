@@ -25,15 +25,20 @@ didn't skip, has reached the browser, live or through catch-up. A skipped ref is
 the claim: the catch-up frame sends the client to fetch it, and the fetch removes it, or
 swaps it in and a handover then resumes from that fetch. So an id is never later than what the stream can vouch for:
 
-- **While every such ref is subscribed**, every id, heartbeats included, is the worker's
+- **The first frame** precedes the warning and catch-up frames, so its id is the connect's
+  own `since` (`0` when that is missing or malformed): until the catch-up frame arrives,
+  the browser has nothing newer.
+- **While every such ref is subscribed**, every later id, heartbeats included, is the worker's
   **confirmed time**: the moment the listener sent the last `PING` the bus answered. The
   bus handles commands one at a time, so every publish it handled before that `PING` was
-  written to the subscription connection before the reply. While the bus doesn't answer,
+  written to the subscription connection before the reply. A stream takes a new value
+  only while its queue is empty, so an id never covers a topic that reached the listener
+  and still waits in the queue behind the frame. While the bus doesn't answer,
   the confirmed time stops, and so do the ids of every stream on that worker.
-- **While a ref is unsubscribed because its code raised at connect**, every frame repeats
-  the stream's **first frame's id**. The catch-up frame sends the client to fetch that ref
-  at once, and the fetch reads the database after that moment, so the next connect's
-  catch-up, from that id, covers every publish the fetched content doesn't show.
+- **While a ref is unsubscribed because its code raised at connect**, every later frame
+  repeats the **connect's confirmed time**. The catch-up frame sends the client to fetch
+  that ref at once, and the fetch reads the database after that moment, so the next
+  connect's catch-up, from that id, covers every publish the fetched content doesn't show.
 
 `Backend.confirmed_time()` provides the confirmed time. `MemoryBackend` has no bus to lose,
 so its confirmed time is the current time.
@@ -50,16 +55,18 @@ so its confirmed time is the current time.
   once `LAST_PUBLISHED_TTL` has passed.
 - **Rely on the last bus gap.** The stalled listener records a gap only once it has
   reconnected, which can be after the dropped stream has already reconnected on another
-  worker; and it would turn one worker's stall into a `refresh-all` for every stream that
-  connects across the project.
-- **Hold a raising stream's id at the connect's `since` instead of its first frame.**
+  worker, resumed from after the stall began, and missed what was published in it.
+- **Hold a raising stream's id at the connect's `since` instead of its confirmed time.**
   Correct even if the client's fetch fails, but `since` never advances while the ref keeps
   raising: after `LAST_PUBLISHED_TTL`, every retry is a `refresh-all` of the whole page.
 
 ## Consequences
 
-- A stream that drops during a stall on its worker catches up from before the stall, with
-  no gap and no `refresh-all`.
+- A stream that drops during a stall on its worker catches up from before the stall,
+  whenever it reconnects. The stalled listener still records a gap when it reconnects,
+  because it can't tell a stall from an outage, so one worker's stall also sends
+  `refresh-all` to every connect across the project whose `since`, less
+  `CATCH_UP_MARGIN`, is before the gap.
 - On a healthy worker an id lags the clock by up to the liveness interval (10 s). A lag
   costs at most extra refreshes on the next connect, never a missed one.
 - A held id makes the next connect's catch-up repeat refreshes for the other refs published

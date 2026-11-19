@@ -41,7 +41,8 @@ including `QuerySet.update()`, `bulk_create()` and raw SQL, refreshes nothing.
 
 ## What the user writes
 
-`LiveFragment`, `refresh()`, two template tags, one URL include and up to four settings.
+`LiveFragment`, `refresh()`, two template tags, one `INSTALLED_APPS` entry, one URL
+include and up to four settings.
 Also public, for the cases that need them: `refresh(using=…)`, the two backends' dotted
 paths, `PubSubBackend.client_library`, `django_live_fragments.testing.isolated_registry`,
 verify mode (`version()`, `{% live_fragments_js verify=True %}`), and the browser names in [the budget](#concepts-a-user-holds-the-budget). `Backend` and
@@ -111,12 +112,16 @@ def post_message(room, author, text):
 `room=room` is optional: it hands the fragment the object the view already loaded, so
 first paint costs no query per room ([fragments.md](fragments.md#seeding)).
 
-Your own htmx markup works inside a fragment's template, with one difference: nine
+Your own htmx markup works inside a fragment's template, with one difference: some
 attributes, `hx-target` and `hx-swap` among them, are not inherited across a fragment's
 edge ([recipes.md](recipes.md#htmx-inside-a-fragment)).
 
 ```python
 # settings.py — every key has a default
+INSTALLED_APPS = [
+    ...,
+    "django_live_fragments",  # the tags, the client script, autodiscovery
+]
 LIVE_FRAGMENTS = {
     "BACKEND": "django_live_fragments.backends.pubsub.PubSubBackend",
     "BACKEND_URL": "valkey://localhost:6379/0",
@@ -134,21 +139,24 @@ pip install "django-htmx-live-fragments[valkey]"   # or [redis]; neither for in-
 ```
 
 **Requirements:** an ASGI server that closes open streams when it stops (uvicorn:
-`--timeout-graceful-shutdown`); htmx 2.x on the page; `request` in the template context
-(the `request` context processor, or `render(request, …)`); and a bus and database as in
+`--timeout-graceful-shutdown`); HTTP/2 between the browser and the server or its proxy
+([backends.md](backends.md#what-a-backend-does), "the limits"); a supported htmx (below) on the page; templates rendered with the request
+(`render(request, …)`), which the tags read as `context.request`; and a bus and database as in
 [backends.md](backends.md#what-the-bus-and-the-database-must-provide): reads see committed
 data, one bus per project, no eviction, no cluster mode.
 
 In development, `runserver` is WSGI unless `daphne` is installed and listed first in
 `INSTALLED_APPS`; either do that, or run uvicorn with `--reload` and serve static files
 through `staticfiles_urlpatterns()`. Under WSGI the stream raises `ImproperlyConfigured`
-([stream.md](stream.md#the-stream-view)).
+([stream.md](stream.md#the-stream-view)). uvicorn speaks only HTTP/1.1, so under it the
+tab limit of [backends.md](backends.md#what-a-backend-does) ("the limits") applies, unless
+an HTTP/2 proxy is in front.
 
-**Supported versions:** Python ≥ 3.12; Django 5.2 LTS, 6.0 and 6.1; htmx 2.x, the
+**Supported versions:** Python ≥ 3.12; Django 5.2 LTS, 6.0 and 6.1; htmx 2.0.4 and later 2.x, the
 versions the client is browser-verified against. ASGI only, stated in the README's first
 lines.
 
-**Why:** [topics are plain strings](../decisions/2026-11-07-topics-are-plain-strings.md), [the "refresh" vocabulary](../decisions/2026-11-07-refresh-vocabulary.md), [htmx 2 is the floor](../decisions/2026-11-07-htmx-2-is-the-floor.md)
+**Why:** [topics are plain strings](../decisions/2026-11-07-topics-are-plain-strings.md), [the "refresh" vocabulary](../decisions/2026-11-07-refresh-vocabulary.md), [htmx 2 is the floor](../decisions/2026-11-07-htmx-2-is-the-floor.md), [SSE only](../decisions/2026-11-07-sse-only.md)
 
 ### Concepts a user holds (the budget)
 
@@ -158,7 +166,7 @@ Every name a user must know to use or debug the package:
 |---|---|
 | Declaring | `LiveFragment`, `name`, `template`, `allowed()`, `refresh_on()`, `context()`, `self.request`, `self.key`, `key_type` |
 | Writing | `refresh()`, "a topic is a string" |
-| Templates | `{% live_fragment … key=… %}`, seeding (`room=room`), `{% live_fragments_js %}`, `request` in context, "nine htmx attributes stop at a fragment's edge" ([recipes.md](recipes.md#htmx-inside-a-fragment)) |
+| Templates | `{% live_fragment … key=… %}`, seeding (`room=room`), `{% live_fragments_js %}`, templates rendered with the request, "some htmx attributes stop at a fragment's edge" ([recipes.md](recipes.md#htmx-inside-a-fragment)) |
 | Wiring | the URL include, `BACKEND`, `BACKEND_URL` |
 | Rarely touched | `tag` (a fragment that is a `<tr>` or an `<li>`), `HEARTBEAT_SECONDS`, `STREAM_MAX_AGE`, the `lf:refresh` trigger (to refresh a fragment by hand), the `lf:gone` event (and the `data-lf-gone` mark it leaves when cancelled), the `data-lf-stale` attribute, verify mode (`version()`, `verify=True`), the `LF-Response` header (for debugging a proxy) |
 
@@ -182,6 +190,13 @@ add more than two ships as a separate package, as a WebSocket transport would.
    lookups with `cached_property`. Each may run in a different request.
 3. **Every write that should be visible calls `refresh()`**, from the code that makes the
    change ([publishing.md](publishing.md#publish-where-the-change-happens)).
+4. **For one user and key, `refresh_on()` returns the same topics for as long as a page
+   shows the fragment.** A stream calls it only when it connects, so a topic it starts
+   to list later is subscribed at the next connect at the earliest, and what was
+   published to that topic in between is never caught up. What varies goes into the key,
+   inside a container that re-renders the fragment under its new key: that is a new
+   element, which the client subscribes and catches up from its render
+   ([recipes.md](recipes.md#pattern-b-a-live-container-with-live-items)).
 
 ## The loop
 
@@ -227,12 +242,13 @@ wrapper, so those attributes survive the swap. The wrapper's `data-lf-at` is the
 time at which the request started; the smallest on the page becomes the stream's `since`.
 
 **Stream connect.** One request for every fragment on the page, live before its first
-byte: `GET /_live/stream/?f=chat.messages:2&f=orders.table&since=1761400000123`.
+byte: `GET /_live/stream/?f=chat.messages:2&f=orders.table&since=1761400000123`. URLs in
+this spec are shown decoded: the browser sends each `:` as `%3A`, and the URL budget
+counts the encoded bytes ([stream.md](stream.md#limits-on-the-connect-path)).
 
 **Write.** `refresh("room:2:messages")` waits for the commit; then the backend records the
-topic's last-published time, which catch-up reads, and publishes. A stream subscribes
-before it reads those times, so every publish reaches it live, through catch-up, or both
-([stream.md](stream.md#the-stream-view)).
+topic's last-published time, which catch-up reads, and publishes, in the order catch-up
+relies on ([stream.md](stream.md#the-stream-view), "catch-up order").
 
 **Fan-out.** One frame names every ref to refresh; topics never reach the browser:
 
@@ -242,8 +258,9 @@ event: refresh
 data: ["chat.messages:2"]
 ```
 
-A heartbeat every 25 s keeps the connection open and the client's last `id` recent
-([wire-format.md](wire-format.md#frames)).
+A heartbeat every `HEARTBEAT_SECONDS` keeps the connection open and the client's last
+`id` recent ([wire-format.md](wire-format.md#frames)); a stream that falls silent is
+replaced ([client.md](client.md#reconnecting), "silent stream").
 
 Why each step is this way, in the order it runs:
 
@@ -256,7 +273,7 @@ Why each step is this way, in the order it runs:
 | Page render | the wrapper sets its own htmx attributes and keeps them from its content | [the wrapper is closed to htmx inheritance](../decisions/2026-11-07-the-wrapper-is-closed-to-htmx-inheritance.md) |
 | Page render | the wrapper is a `<div>` unless the fragment names another element | [a fragment declares its wrapper's tag](../decisions/2026-11-07-a-fragment-declares-its-wrapper-tag.md) |
 | Stream connect | one server-sent-events stream per page | [SSE only](../decisions/2026-11-07-sse-only.md) |
-| Stream connect | refs past the 6 KB URL budget are left out, and reported on both sides | [the client keeps the stream URL short](../decisions/2026-11-07-the-client-keeps-the-stream-url-short.md) |
+| Stream connect | refs past the URL budget are left out, and reported on both sides | [the client keeps the stream URL short](../decisions/2026-11-07-the-client-keeps-the-stream-url-short.md) |
 | Stream connect | each ref is authorised and its topics resolved now, not at render time | [subscribe on connect](../decisions/2026-11-07-subscribe-on-connect.md) |
 | Stream connect | only what changed since the render is refreshed | [catch-up on connect](../decisions/2026-11-07-catch-up-on-connect.md) |
 | Stream connect | a ref the stream skipped is refreshed once, so its fragment leaves the page | [skipped refs are refreshed](../decisions/2026-11-07-skipped-refs-are-refreshed.md) |

@@ -4,8 +4,9 @@
 
 - `__init__(self, request, key=None)` stores `self.request` and `self.key` (a `str` or
   `None`) and does nothing else.
-- A subclass that sets `name` is **registered when the class is defined**
-  (`__init_subclass__`). One without `name` is an abstract base and isn't registered.
+- A subclass that sets `name` in its own class body is **registered when the class is
+  defined** (`__init_subclass__`). One that doesn't, even if it inherits a `name` from a
+  registered class, is an abstract base and isn't registered.
 - `name` must match the name format ([wire-format.md](wire-format.md#refs-and-keys));
   otherwise defining the class raises `ImproperlyConfigured`.
 - A registered subclass must override `allowed()`, or registering it raises
@@ -16,7 +17,9 @@
   reload) replaces the entry. A module imported under two paths (`chat.fragments` and
   `myproject.chat.fragments`) yields two different classes and raises: a `sys.path`
   mistake, which the message shows.
-- `refresh_on()` defaults to `[]`, `context()` to `{}`.
+- `refresh_on()` defaults to `[]`, `context()` to `{}`. The package calls `refresh_on()`,
+  `context()` and `version()` only on an instance whose `allowed()` returned true, so
+  they may rely on what `allowed()` loaded.
 - `key_type` is a callable, `str` by default; a fragment keyed by an integer or UUID
   primary key sets `key_type = int` or `uuid.UUID`. A key the fragment can't accept is
   malformed ([wire-format.md](wire-format.md#refs-and-keys)), so a forged key of the wrong
@@ -30,7 +33,9 @@
   whenever the data it shows changes (`f"{last_updated}:{count}"`), for verify mode
   ([client.md](client.md#verify-mode)).
 - `template` is a template name or, on Django 6.0 and later, a template partial
-  (`"chat/room.html#messages"`).
+  (`"chat/room.html#messages"`). A registered fragment must set one that loads; the
+  system check `django_live_fragments.E001` reports one that doesn't
+  ([settings.md](settings.md#system-checks)).
 
 **Why:** [`allowed()` is required](../decisions/2026-11-07-allowed-is-required.md), [register by subclassing](../decisions/2026-11-07-register-by-subclassing.md), [verify mode](../decisions/2026-11-07-verify-mode.md), [a keyed fragment declares its key type](../decisions/2026-11-07-a-keyed-fragment-declares-its-key-type.md), [a fragment declares its wrapper's tag](../decisions/2026-11-07-a-fragment-declares-its-wrapper-tag.md)
 
@@ -39,9 +44,11 @@
 Tag arguments other than `key` are set on the instance before `allowed()` runs:
 `{% live_fragment "board.card" key=card.pk card=card %}` sets `self.card`.
 
-- Only names declared as `cached_property` on the class are accepted; anything else, such
-  as a typo, raises `TemplateSyntaxError`.
-- The set value shadows the `cached_property` (a non-data descriptor), so at first paint
+- Only names declared as a `cached_property` on the class or a base are accepted,
+  `functools.cached_property` or Django's `django.utils.functional.cached_property`
+  (neither subclasses the other); anything else, such as a typo, raises
+  `TemplateSyntaxError`.
+- The set value shadows the `cached_property` (both are non-data descriptors), so at first paint
   `self.card` comes from the view's batch query, and on a refresh the property runs its
   own scoped lookup.
 - Only the tag seeds. The refresh view and the stream build instances from `request` and
@@ -74,29 +81,39 @@ Tag arguments other than `key` are set on the instance before `allowed()` runs:
 
 `{% load live_fragments %}` provides two tags.
 
-**`{% live_fragment "<name>" [key=…] [seed=…]… %}`** builds the instance from the
-context's `request` and `key`, applies seeding, and calls `allowed()`. If that is false it
+**`{% live_fragment "<name>" [key=…] [seed=…]… %}`** builds the instance from
+`context.request`, which Django sets whenever a template is rendered with a request, and
+`key`; it needs no context processor. Every argument, the name included, is any template
+expression (`{% live_fragment fragment_name key=obj.pk %}` in a generic include), resolved
+when the tag renders. It applies seeding and calls `allowed()`. If that is false it
 renders nothing, not even the wrapper; otherwise it renders through
-[the one render path](#one-render-path). It raises `TemplateSyntaxError` for:
+[the one render path](#one-render-path). It raises `TemplateSyntaxError` when it renders,
+never when the template is loaded, for:
 
-- no `request` in the context, with a message naming the fix (the `request` context
-  processor, or `render(request, …)`);
+- a template rendered without a request, with a message naming the fix (render it with
+  the request: `render(request, …)`);
 - an unknown name;
 - a malformed key ([wire-format.md](wire-format.md#refs-and-keys)), so no key that can't
   survive a URL path segment or the ref separator, or that the fragment couldn't accept
   back, reaches the page.
 
-**`{% live_fragments_js %}`** renders the client's `defer` script tag, once, in the base
-template's `<head>`. The script starts on `DOMContentLoaded`, so it runs after htmx
-whatever the tag order. The tag carries the stream URL in a `data-` attribute, reversed
-from wherever `django_live_fragments.urls` is included, so the client never assumes
-`/_live/`. It must be in `<head>`: with `hx-boost`, htmx swaps `<body>` and re-runs its
+**`{% live_fragments_js %}`** renders the client's `defer` script tag,
+`live_fragments/client.js` through `{% static %}`, once, in the base template's `<head>`.
+The script starts on `DOMContentLoaded`, so it runs after htmx whatever the tag order. The
+tag is the script's whole configuration, in three attributes internal to the package:
+`data-lf-stream-url`, reversed from wherever `django_live_fragments.urls` is included, so
+the client never assumes `/_live/`; `data-lf-heartbeat`, `HEARTBEAT_SECONDS`, so the
+client can tell a silent stream ([client.md](client.md#reconnecting)); and
+`data-lf-verify`, present when verify mode is on. It must be in `<head>`: with `hx-boost`, htmx swaps `<body>` and re-runs its
 scripts, which would open a second stream on every click. A boosted navigation is just a
 change of the fragment set ([stream.md](stream.md#stream-lifecycle)).
 
 Its one argument, `verify`, defaults to `False`. `{% live_fragments_js verify=True %}`
 switches on verify mode ([client.md](client.md#verify-mode)); the value is any template
-expression, so it can be per user (`verify=request.user.is_staff`).
+expression, so it can be per user: `verify=request.user.is_staff` reads the template
+variable `request`, which needs the `request` context processor (`startproject`
+configures it); without it the expression is `''`, with no error, and verify mode stays
+off.
 
 **Why:** [the "refresh" vocabulary](../decisions/2026-11-07-refresh-vocabulary.md), [verify mode](../decisions/2026-11-07-verify-mode.md)
 
@@ -107,22 +124,29 @@ and the refresh view both call it, and both emit the wrapper:
 
 ```html
 <div data-lf-fragment="chat.messages" data-lf-key="2" data-lf-at="1761400000123"
-     hx-get="/_live/f/chat.messages/2/" hx-trigger="lf:refresh"
-     hx-target="this" hx-swap="outerHTML" hx-sync="this:replace"
+     hx-get="/_live/f/chat.messages/2/" hx-trigger="lf:refresh consume"
+     hx-target="this" hx-swap="outerHTML transition:false swap:0s" hx-sync="this:replace"
      hx-select="unset" hx-select-oob="unset" hx-confirm="unset" hx-prompt="unset"
      hx-push-url="false" hx-replace-url="false"
      hx-disinherit="hx-target hx-swap hx-sync hx-select hx-select-oob hx-confirm hx-prompt hx-push-url hx-replace-url">…</div>
 ```
 
-- **The wrapper is closed to htmx inheritance, both ways.** htmx reads these nine
-  attributes from the nearest ancestor that sets them. The wrapper sets each one itself,
+- **The wrapper is closed to htmx inheritance, both ways.** htmx reads the attributes
+  listed in [recipes.md](recipes.md#htmx-inside-a-fragment) from the nearest ancestor that
+  sets them. The wrapper sets each one itself,
   so a page-level `hx-target`, `hx-select`, `hx-confirm` or `hx-push-url` can't send a
   refresh to another element, empty it, ask the user to confirm it, or put its URL in the
-  address bar. `hx-disinherit` names the same nine, so an `hx-post` button inside the
+  address bar. `hx-disinherit` names the same ones, so an `hx-post` button inside the
   fragment doesn't inherit the wrapper's target, swap or sync. Every other attribute is
   inherited through the wrapper as usual. What this means for markup inside a fragment
   is in [recipes.md](recipes.md#htmx-inside-a-fragment).
 
+- **A refresh stays at its wrapper and swaps at once.** `consume` stops `lf:refresh` at the
+  first wrapper it reaches, so refreshing a nested fragment doesn't also refresh every
+  fragment around it. `transition:false swap:0s` override an app's
+  `htmx.config.globalViewTransitions` and `htmx.config.defaultSwapDelay`, so the new
+  wrapper is in place before `htmx:afterRequest` and a pending refresh finds it, and
+  initialises it before triggering it ([client.md](client.md#refreshing)). A refresh is never animated by a view transition.
 - The wrapper's element is the fragment's `tag`, a `<div>` unless the class sets another
   ([`LiveFragment`](#livefragment)); its attributes are the same for every tag.
 - The template is rendered with the request, so context processors run (`csrf_token`,
@@ -148,7 +172,7 @@ A response without the wrapper works once, and then the fragment is deaf: its `h
 `data-lf-*` attributes left with the old element. So no caller of `render_fragment` skips
 the wrapper.
 
-**Why:** [no push mode](../decisions/2026-11-07-no-push-mode.md), [the wrapper is closed to htmx inheritance](../decisions/2026-11-07-the-wrapper-is-closed-to-htmx-inheritance.md), [a fragment declares its wrapper's tag](../decisions/2026-11-07-a-fragment-declares-its-wrapper-tag.md)
+**Why:** [no push mode](../decisions/2026-11-07-no-push-mode.md), [the wrapper is closed to htmx inheritance](../decisions/2026-11-07-the-wrapper-is-closed-to-htmx-inheritance.md), [a fragment declares its wrapper's tag](../decisions/2026-11-07-a-fragment-declares-its-wrapper-tag.md), [client-side coalescing](../decisions/2026-11-07-client-side-coalescing.md)
 
 ## The refresh view
 
@@ -156,12 +180,12 @@ the wrapper.
 itself (200, 403 and 404) carries the header **`LF-Response: 1`**, and the client acts on
 a status only when it is there:
 
-| Response | When | The client then |
-|---|---|---|
-| 200 + wrapper, marked | `allowed()` is true | swaps it in |
-| 403, marked, **never a redirect** | `allowed()` is false: no permission, or the keyed object is gone from the user's scope | treats the fragment as gone |
-| 404, marked | unknown name, or a malformed key ([wire-format.md](wire-format.md#refs-and-keys)) | treats the fragment as gone |
-| anything else: 5xx, 401, 429, any other status, or any response without `LF-Response` | the view failed, or something between the browser and the view answered | keeps the content, marks it stale and retries; an unmarked 200 is not swapped |
+| Response | When |
+|---|---|
+| 200 + wrapper, marked | `allowed()` is true |
+| 403, marked | `allowed()` is false: no permission, or the keyed object is gone from the user's scope |
+| 404, marked | unknown name, or a malformed key ([wire-format.md](wire-format.md#refs-and-keys)) |
+| anything else, marked or not | the view failed, or something between the browser and the view answered |
 
 The client's side of each row is in [client.md](client.md#results). The header tells the
 view's own answers from a proxy's 403 or 404 and from a login page reached through a

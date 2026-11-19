@@ -20,8 +20,7 @@ one request earlier.
 Streams rotate every `STREAM_MAX_AGE`, randomised ±20%, so that the subscription expires.
 The connect is the only moment `allowed()` and `refresh_on()` run for it; without
 rotation, a user whose access was revoked would stay subscribed for as long as the tab
-stays open, and a fragment whose topics depend on data that has changed since would keep
-listening to the old ones. The randomisation keeps streams opened together, after a deploy for example, from rotating
+stays open. The randomisation keeps streams opened together, after a deploy for example, from rotating
 together. The client opens the new stream before closing the old one, so no publish falls
 between them.
 
@@ -47,6 +46,12 @@ between them.
   re-authorised on every refresh regardless.
 - A fragment added to the page later needs the stream to change its subscription: the
   client's fragment-set handover.
+- A fragment's topics must stay the same for one user and key while a page shows it, a
+  rule the package can't check. A topic `refresh_on()` starts to list later is subscribed
+  at the next connect, but what it received in between reaches no stream, and that
+  connect's `since` is later than all of it. What varies goes into the key, so a change
+  re-renders the fragment as a new element, which the handover subscribes and catches up
+  from its render.
 - A keyed fragment needs no extra declaration: the page already says which keys exist.
 
 ## Evidence

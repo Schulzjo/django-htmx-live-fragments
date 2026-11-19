@@ -55,6 +55,11 @@ the refresh view ignores the query string.
   sets them. An app that relies on a page-level `hx-target` for buttons inside a fragment
   repeats it there.
 - The wrapper's opening tag is long. It is rendered in one place.
+- Extensions are not closed. `hx-ext` passes through, so the `response-targets`
+  extension's `hx-target-*` on an ancestor redirects a refresh's non-200 response: htmx
+  runs an extension after the client's `htmx:beforeSwap` listener, and the extension
+  sets `shouldSwap` again. Ignoring the extension on the wrapper would also cut it off
+  from the fragment's content, so the limit is stated in the recipe instead.
 - The list is tied to htmx 2.x's set of inherited attributes; the browser test that pins
   it runs against the oldest and newest 2.x.
 
@@ -67,4 +72,5 @@ the attribute, and a value of `unset` resolves to none. For an ancestor whose
 `hx-disinherit` names the attribute it returns `unset` whether or not that ancestor sets
 it, which is why `*` cuts `hx-boost` off too. An inherited `hx-target="this"` resolves to
 the element that declares it, not the one making the request. Not yet verified in a
-browser; the required test "inheritance" does that.
+browser; the required tests "inheritance, page to wrapper" and "inheritance, wrapper to
+content" do that.

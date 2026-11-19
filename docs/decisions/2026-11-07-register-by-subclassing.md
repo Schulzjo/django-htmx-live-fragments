@@ -10,8 +10,9 @@ that defines it.
 
 ## Decision
 
-`LiveFragment.__init_subclass__` registers every subclass that sets `name`; abstract bases
-don't set it. `apps.ready()` autodiscovers one fixed module name, `fragments`, the way
+`LiveFragment.__init_subclass__` registers every subclass that sets `name` in its own
+class body; abstract bases don't set it, and a subclass that only inherits one is abstract
+too, so a registered fragment can be subclassed for reuse without registering twice. `apps.ready()` autodiscovers one fixed module name, `fragments`, the way
 `admin.py` works. It isn't configurable. Two different classes under one name raise at
 import; the same class imported again replaces its entry.
 

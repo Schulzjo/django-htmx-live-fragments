@@ -11,13 +11,18 @@ gap would be missed. The same gap opens on every reconnect.
 
 The bus keeps one expiring key per topic with its last-published time
 (`LAST_PUBLISHED_TTL`, 1 h). Every connect sends `since`, the oldest moment the client can't
-vouch for: for fragments it hasn't streamed yet, their smallest `data-lf-at`, the time
-their page's request started; otherwise the last id it received, which EventSource's own
-retries send as `Last-Event-ID`. The stream subscribes
-first, then reads the last-published times, and refreshes only the refs whose topics were
-published after `since` minus `CATCH_UP_MARGIN` (5 s). Anything uncertain (a listener
-reconnect, a `since` older than the last bus gap or than the TTL, a queue overflow) falls
-back to `refresh-all`. A listener that reconnects records the gap on the bus, so a stream
+vouch for: for elements no stream has covered yet, their smallest `data-lf-at`, the time
+their page's request started, or the last id it received if that is older and covered
+elements remain on the page; otherwise the last id, which EventSource's own retries send
+as `Last-Event-ID`. An element is covered once a stream whose URL was built while it was
+on the page has opened, and a wrapper a refresh swaps in takes the standing of the one it
+replaced: after a refused handover, the reopen still resumes from the elements that
+handover was for, while a page whose fragments have all refreshed still rotates from the
+last id. The stream subscribes first, then reads the last-published times, and refreshes
+only the refs whose topics were published after `since` minus `CATCH_UP_MARGIN` (5 s).
+Anything uncertain (a listener reconnect, a `since` older than the TTL, or older than the
+last bus gap once `CATCH_UP_MARGIN` is subtracted, a queue overflow) falls back to
+`refresh-all`. A listener that reconnects records the gap on the bus, so a stream
 that ended during the outage gets `refresh-all` on whichever worker it reconnects to.
 
 The margin is `PUBLISH_TIMEOUT` (2 s) plus 3 s for the hosts' clocks. A publish is stamped
@@ -26,7 +31,9 @@ the bus handled it, by up to the timeout.
 
 The bus also holds a marker with no expiry. Every listener checks it when it connects; if
 it is absent, the bus has lost its data, and the listener records a gap and then sets the
-marker.
+marker. `MemoryBackend` loses its times with its process, so it reports its own creation,
+less `CATCH_UP_MARGIN`, as the last gap: one process has no clock skew or slow send to
+allow for.
 
 ## Alternatives
 
