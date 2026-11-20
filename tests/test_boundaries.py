@@ -3,12 +3,17 @@
 Every dependency is one more thing each user must install and keep compatible. When a
 backend gains an optional client library (valkey, redis), it is allowed here for that one
 module and no other.
+
+`LIVE_FRAGMENTS` is read in `conf.py` and nowhere else, so its defaults and checks apply to
+every reader (docs/spec/settings.md#settings).
 """
 
 import ast
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+
+import pytest
 
 import django_live_fragments
 
@@ -35,3 +40,29 @@ def test_the_package_imports_only_django_and_the_standard_library() -> None:
     ]
 
     assert offenders == []
+
+
+def _reads_live_fragments(path: Path) -> bool:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "LIVE_FRAGMENTS":
+            return True
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "getattr"
+            and any(isinstance(arg, ast.Constant) and arg.value == "LIVE_FRAGMENTS" for arg in node.args)
+        ):
+            return True
+    return False
+
+
+@pytest.mark.spec("settings.md#settings")
+def test_live_fragments_is_read_in_conf_only() -> None:
+    readers = [
+        str(path.relative_to(PACKAGE_ROOT))
+        for path in sorted(PACKAGE_ROOT.rglob("*.py"))
+        if _reads_live_fragments(path)
+    ]
+
+    assert readers == ["conf.py"]

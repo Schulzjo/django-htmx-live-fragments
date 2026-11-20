@@ -8,8 +8,8 @@ All settings live in one dict, `LIVE_FRAGMENTS`, and every key has a default.
 |---|---|---|
 | `BACKEND` | `"django_live_fragments.backends.memory.MemoryBackend"` | a dotted path, `str` |
 | `BACKEND_URL` | `"valkey://localhost:6379/0"` | a `str`, read by `PubSubBackend` only |
-| `HEARTBEAT_SECONDS` | `25` | a positive `int` or `float`: the keepalive interval; must stay below every proxy's idle timeout. The client's limit for a silent stream derives from it ([client.md](client.md#reconnecting), "silent stream") |
-| `STREAM_MAX_AGE` | `900` | an `int` or `float` greater than twice `HEARTBEAT_SECONDS`: seconds before a planned rotation, randomised ±20%. A stream lasts at most [the revocation bound](security.md#trust-model), which must stay below the platform's request timeout. Cloud Run's defaults to 300 s, so a deployment there raises it above 1,090 s or sets `STREAM_MAX_AGE` to 240 or less |
+| `HEARTBEAT_SECONDS` | `25` | a positive, finite `int` or `float`: the keepalive interval; must stay below every proxy's idle timeout. The client's limit for a silent stream derives from it ([client.md](client.md#reconnecting), "silent stream") |
+| `STREAM_MAX_AGE` | `900` | a finite `int` or `float` greater than twice `HEARTBEAT_SECONDS`: seconds before a planned rotation, randomised ±20%. A stream lasts at most [the revocation bound](security.md#trust-model), which must stay below the platform's request timeout. Cloud Run's defaults to 300 s, so a deployment there raises it above 1,090 s or sets `STREAM_MAX_AGE` to 240 or less |
 
 Settings are read in `conf.py` only. When it first reads them, it raises
 `ImproperlyConfigured`, naming the key, if `LIVE_FRAGMENTS` is not a dict or a value is
