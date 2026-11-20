@@ -24,6 +24,7 @@ uv run ruff check . --fix                # lint, with fixes
 uv run ruff format .                     # format (also formats Python blocks in Markdown)
 uv run mypy                              # type-check src/ and tests/, strict
 uv run pre-commit run --all-files        # every hook, as CI runs them
+uv run pytest --spec-report              # each spec section and required test, and the tests proving it
 ```
 
 Before handing work back, run, in order: `ruff check --fix`, `ruff check`, `ruff format`,
@@ -146,7 +147,10 @@ don't catch.
   messages.
 - **Every test that proves a spec rule is marked** with the section it proves, written as
   the link: `@pytest.mark.spec("stream.md#limits-on-the-connect-path")`. The anchor is
-  required; a file name alone is rejected.
+  required; a file name alone is rejected. A test that is one of the
+  [required tests](docs/spec/acceptance.md#required-tests) is also marked with the name in
+  its row, `@pytest.mark.required("idle subscription")`, and must carry the `spec` marker
+  for the section that row links.
 - **Write Python 3.12.** Development runs on 3.14; ruff and mypy are pinned to 3.12 so
   newer syntax fails locally. Annotations are evaluated eagerly on 3.12 and 3.13, so a
   name used only in annotations must still be importable at runtime unless the module uses
