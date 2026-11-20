@@ -1,5 +1,6 @@
 """`LIVE_FRAGMENTS`, its defaults and checks, the module constants, and the exceptions."""
 
+import ast
 import importlib
 import inspect
 import math
@@ -178,23 +179,48 @@ def test_the_package_has_no_exception_class_of_its_own() -> None:
     assert exceptions == []
 
 
+CONSTANTS = [
+    "MAX_REFS",
+    "CATCH_UP_MARGIN",
+    "LAST_PUBLISHED_TTL",
+    "PUBLISH_TIMEOUT",
+    "CONNECT_TIMEOUT",
+    "QUEUE_SIZE",
+    "LIVENESS_INTERVAL",
+    "RECONNECT_BACKOFF",
+]
+
+
 @pytest.mark.spec("settings.md#module-constants")
 def test_module_constants_are_not_configurable() -> None:
-    names = [
-        "MAX_REFS",
-        "CATCH_UP_MARGIN",
-        "LAST_PUBLISHED_TTL",
-        "PUBLISH_TIMEOUT",
-        "CONNECT_TIMEOUT",
-        "QUEUE_SIZE",
-        "LIVENESS_INTERVAL",
-        "RECONNECT_BACKOFF",
-    ]
-    before = {name: getattr(conf, name) for name in names}
+    before = {name: getattr(conf, name) for name in CONSTANTS}
 
-    with override_settings(LIVE_FRAGMENTS=dict.fromkeys(names, 1)):
+    with override_settings(LIVE_FRAGMENTS=dict.fromkeys(CONSTANTS, 1)):
         settings = conf.live_settings()
-        after = {name: getattr(conf, name) for name in names}
+        after = {name: getattr(conf, name) for name in CONSTANTS}
 
     assert after == before
     assert [field.name for field in fields(settings)] == list(DEFAULTS)
+
+
+@pytest.mark.spec("settings.md#module-constants")
+def test_module_constants_are_literals() -> None:
+    # A constant read from LIVE_FRAGMENTS when conf is imported escapes the test above:
+    # conf is imported before any override_settings.
+    tree = ast.parse(inspect.getsource(conf))
+    assigned = {
+        target.id: node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+    not_literal = []
+    for name in CONSTANTS:
+        try:
+            ast.literal_eval(assigned[name])
+        except ValueError:
+            not_literal.append(name)
+
+    assert not_literal == []
