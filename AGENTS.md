@@ -95,6 +95,12 @@ new, later-dated file that supersedes the old one.
    locally and their findings are fixed on the branch. A finding deliberately left unfixed,
    and a browser check done by hand, are recorded in the PR description's *Notes*.
 
+**The initial implementation** is planned by `/impl-plan`, one plan per phase in `.plans/`.
+Each PR of a phase is built by `/impl-pr <branch>` in a new session, which follows the
+steps above: it stops after the plan for the maintainer's review and before committing.
+It also keeps the phase's issue current: it posts the issue when the phase's first PR
+starts, and ticks the PRs merged since.
+
 **Reviewing the spec as a whole** follows the cycle in [`.claude/spec-review.md`](.claude/spec-review.md):
 three phases in a fixed order (`/spec-review-correctness`, `/spec-review-buildable`,
 `/spec-review-simplify`). A phase is one wide review by parallel reviewers with fixed

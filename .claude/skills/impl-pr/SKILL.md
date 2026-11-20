@@ -1,0 +1,137 @@
+---
+name: impl-pr
+description: Implement one PR of a phase of the initial implementation, end to end - plan, the maintainer's review, marked tests seen to fail, code, checks, one bounded review, PR description. Run in a new session per PR.
+argument-hint: "[branch from the phase issue, e.g. feat/settings; default: the next unticked PR]"
+disable-model-invocation: true
+---
+
+Implement the PR `$ARGUMENTS` of the initial implementation (with none given, the next one:
+step 1), following AGENTS.md's *How a change is made*. Read AGENTS.md first; its
+non-negotiables, conventions and traps apply to every line you write.
+
+**Before anything else:** if this conversation already contains work on another PR, stop
+and ask the maintainer to start a new session. One PR, one session, one branch. A
+`spike/` branch is not built by this skill: it answers a question and is never merged.
+
+The phase issue says *what* this PR builds; the spec says *how it behaves*. You add the
+code and the tests, never design. The spec is the finished design of 0.1.0: don't review
+it, don't extend it.
+
+## 1. Find the PR and read what it builds
+
+1. **The PR's block:** in the `.plans/phase-*.md` whose checklist names `$ARGUMENTS`. With
+   no branch given, take the first unticked PR of the lowest-numbered phase whose issue is
+   open (`.plans/phase-0-spikes.md` holds spikes, not PRs: skip it), and say which. The
+   block names the sections it implements, the required tests it writes, their tier, the
+   tooling it adds, seeds and notes. If no block names this branch, stop and say so.
+2. **The phase's issue**, which you keep current with `gh`; the file's `Issue: #N` line
+   names it:
+   - **No `Issue:` line yet:** if the file has a line `Revise before posting`, stop and say
+     that `/impl-plan` must revise the phase first. If the phase before it still has an
+     open issue, stop and say so. Otherwise post it: `gh issue create --title "<the file's
+     heading>" --body-file <the file without its heading and status lines>`,
+     add `Issue: #N` under the file's heading, and say so.
+   - **Tick what is merged:** for each unticked box of the issue whose branch has a merged
+     PR (`gh pr list --state merged --head <branch>`), tick it in the issue (`gh issue edit
+     N --body-file …`) and in the file.
+3. **Earlier PRs of the phase** are merged: `git log --oneline` on `initial-implementation`
+   shows them. If one this PR depends on isn't, stop and say which.
+4. **Read in full:** each section the block names; the sections they link to for behaviour
+   this PR uses; the decisions their `**Why:**` lines link; the seed scripts the block
+   names (they checked the outside behaviour the tests pin, in `.reviews/assumptions.md`).
+5. **Where things stand:** `uv run pytest --spec-report-json=.plans/spec-report.json`, and
+   the entries for this PR's sections and required tests.
+
+Answer from the repository before asking: the spec, the decisions, the code already
+merged, `tests/conformance.py`, the ledger. Ask only what none of them settles.
+
+## 2. Write the plan and stop
+
+Write `.plans/<branch name without its prefix>.md`, at most about one screen:
+
+- **Builds:** the sections and the required tests, exactly as the block names them.
+- **Tests:** for each test, its name, its markers (`spec(...)`, `required(...)` where the
+  block names a required test, and that row's section), its tier, and the rule it proves in
+  one line, quoted from the spec where a sentence states it.
+- **Code:** the files created or changed, and every public name added. A public name the
+  spec doesn't list needs a decision file (non-negotiable 6): don't plan one, ask.
+- **Size:** an estimate of the lines of code and of tests. Above about 400 together,
+  propose a split into two PRs, each with its own sections and tests.
+- **Questions:** where the spec leaves a choice this PR can't avoid, or seems to say two
+  things. Each with your recommended answer. None is a reason not to finish the plan.
+
+Then stop: say the plan is ready for review, with its path and the questions. The
+maintainer approves it, changes it, or answers the questions; nothing below starts before.
+
+## 3. Tests first, seen to fail
+
+1. Create the branch from an up-to-date `initial-implementation`:
+   `git switch initial-implementation && git pull && git switch -c $ARGUMENTS`.
+2. If the plan has a spec edit (where implementing taught something, or a wording the
+   phase issue names), make it first; it goes in the PR's first commit (AGENTS.md step 1).
+3. Write the tests of the plan, marked as planned. Run them and see each one fail **for
+   the reason the rule gives**: an assertion about the behaviour, or the missing name the
+   PR adds. A test that passes now proves nothing about this PR: fix the test. Save the
+   output to `.plans/<name>.red.txt`.
+
+## 4. The code
+
+Implement until the planned tests pass, and nothing beyond the plan. While doing it:
+
+- **Where the spec and the code disagree**, the spec wins. If implementing shows the spec
+  is wrong or can't be built as written, stop and ask: the fix is a spec edit, and maybe a
+  decision file, which the maintainer decides. Never let the code quietly differ.
+- **A test that needs more than the plan named** (a fixture, a test-project model) is
+  fine; say which test needs it.
+- **Comments** follow AGENTS.md's conventions: a non-obvious present fact, no history.
+
+## 5. The checks
+
+In this order, all of them, and fix until they pass:
+
+1. `uv run ruff check . --fix`, `uv run ruff check .`, `uv run ruff format .`,
+   `uv run mypy`.
+2. `uv run pytest`, the whole server tier. Then `-m bus` (with `docker compose up -d
+   --wait` and `LF_TEST_BUS_URLS` as AGENTS.md shows) and `-m browser` if the PR touches
+   those tiers, and in the browser whenever non-negotiable 5 asks for it.
+3. `uv run pytest --spec-report`: each of this PR's sections shows its marked tests and
+   each of its required tests says `written`. If not, the PR isn't done.
+
+## 6. One review, at most two passes
+
+Start **one reviewer subagent** with a fresh context. Give it the branch's diff against
+`initial-implementation`, the plan, and the sections it implements, and ask for findings
+in three kinds only:
+
+- **wrong:** the code breaks a rule of those sections or a non-negotiable;
+- **hollow:** a test that would still pass if the rule it names were broken (AGENTS.md's
+  traps are the usual ways: a publish test without `django_capture_on_commit_callbacks`,
+  a fragment test that asserts it rendered instead of the value it shows);
+- **missing:** a rule of the PR's sections with no test.
+
+Style and taste are not findings. For each finding of kind *wrong*, first write the test
+that shows it, see it fail, then fix. Rerun section 5.
+
+A **second pass** reviews only the diff of those fixes, with a new subagent. What it finds
+is fixed if it is *wrong*, and otherwise recorded. There is no third pass: what is left
+goes into the PR description's *Notes* as "Review finding left unfixed: …, because …".
+
+## 7. The PR description, then stop
+
+Write the PR description to `.plans/<name>.pr.md`, by `.github/pull_request_template.md`
+and AGENTS.md steps 3 and 4: the title as a conventional commit; what changed and why;
+*Notes* for trade-offs, traps hit and findings left unfixed; `Spec:` with the sections;
+`Part of #N`, or `Closes #N` for the phase's last PR; your own `Co-Authored-By` line,
+naming your actual model. No placeholder in brackets and no HTML comment survives.
+
+Then report in chat, briefly:
+
+- the tests: how many, seen to fail first, now passing;
+- the checks run, and the tiers;
+- the review: findings per pass, what was fixed, what is in *Notes*;
+- the size: lines of code and of tests (`git diff --stat`);
+- any spec edit, and any question still open.
+
+Stop there. Commit, push and open the PR only when the maintainer asks (AGENTS.md step 6);
+the spec edit, if any, goes in the first commit. The PR's box in the phase issue is ticked
+by the next `/impl-pr` once the PR is merged (step 1).

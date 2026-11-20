@@ -1,0 +1,80 @@
+---
+name: impl-plan
+description: Draft or revise the phase plans of the initial implementation from the spec report - one file per phase in .plans/, each in the shape of a phase issue, with a coverage check that places every spec section and required test exactly once. Run in a new session.
+argument-hint: "[phases to revise, e.g. 3 4: the spikes changed the spec; default: draft all]"
+disable-model-invocation: true
+---
+
+Draft the implementation plan of 0.1.0, or revise the phases named here: $ARGUMENTS.
+Write files in `.plans/` only: post nothing, write no code, change nothing under `docs/`.
+
+Read first: AGENTS.md (above all *How a change is made*), `docs/spec/index.md`,
+`docs/spec/acceptance.md`, and issue #1 (`gh issue view 1`), whose shape every phase plan
+follows: Why / After this phase / PRs / Not in this phase / Notes / Done when / Spec.
+
+## Inputs
+
+- **The inventory:** `uv run pytest --spec-report-json=.plans/spec-report.json`, every
+  section with its tests by tier, and every required test with the sections it proves.
+  The plan accounts for every entry, exactly once.
+- **Dependencies:** a section depends on the sections it links to for behaviour it uses.
+  What a PR tests never depends on a later PR.
+- **`.reviews/ledger.md`, rows with status `deferred`:** a known risk for the
+  implementation goes into the phase that writes the tests that show it; the others are
+  notes in the phase that builds their section.
+- **`.reviews/assumptions.md`:** the scripts under `.reviews/round-*/evidence/` that
+  checked the outside behaviour are seeds for the tests that pin it. Name them in the PR
+  that writes those tests.
+- **What already exists:** merged PRs (`git log` on `initial-implementation`), the posted
+  phase issues and their ticked boxes (`gh issue list`). A ticked PR is history: keep it.
+
+## Revising
+
+When phases are named with the command, read their files and what changed since they were
+written (`git log -p docs/` since the file's date, the spike issues' results). Change only
+those phases, and the coverage file; a PR already merged keeps its place. Say in the
+summary what moved and why.
+
+## Each phase plan
+
+`.plans/phase-<n>-<slug>.md`, ready to be posted as the phase's issue:
+
+- **PRs** as a checklist, each `<prefix>/<slug>` by AGENTS.md's branch rules, with:
+  the 1–3 sections it implements; the required tests it writes, by their row names; the
+  tier of each; the tooling it adds; seeds; notes. A PR is small enough to review in one
+  sitting: as a guide, at most about 400 lines of code and tests.
+- **Done when:** `--spec-report` shows a marked test for each of the phase's sections
+  and `written` for each of its required tests, and the tiers' CI jobs pass.
+- Spikes run on `spike/` branches that are never merged; each states its question, the
+  result that would change the spec, and a time box.
+
+## The coverage file
+
+`.plans/implementation-coverage.md`: one row per section and per required test of the
+report, with the phase and PR that cover it; a list "proposed for EXEMPT", each with a
+one-line reason. Exempt a section only if it promises nothing a user could observe the
+package doing; when a required test covers its consequences, name that test in the
+reason. Check the file against `.plans/spec-report.json` with `.plans/check_coverage.py`
+(write it if it's missing, and keep it there), not by reading.
+
+## Rules
+
+- The spec is the finished design. Don't review it, improve it or change it.
+- Answer from the repository before asking: the spec, the decisions, the merged code,
+  `tests/conformance.py`, the ledger. What none of them settles goes under "Questions for
+  the maintainer", each with your recommended answer. A question is never a reason to stop.
+- Don't add work the spec doesn't ask for, and don't drop work it does. A helper or a
+  fixture no section states names the section it serves.
+- Use the spec's names exactly: settings, constants, frames, test names.
+
+## Output
+
+The phase files, the coverage file, and a short summary in chat: each phase with its
+number of PRs, what moved against the phase files as they were (and why), the coverage check's
+result, and the questions. Then stop for the maintainer's review.
+
+Never post a new issue: `/impl-pr` posts a phase's issue when the phase's first PR starts
+and the phase before it is closed. A phase whose file says `Revise before posting` loses
+that line when you revise it. A revised phase that is already posted (its file says
+`Issue: #N`) has its issue updated from the file once the maintainer approves the
+revision, `gh issue edit N --body-file …`, with its merged PRs ticked in the file.
