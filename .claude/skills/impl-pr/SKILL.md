@@ -49,6 +49,8 @@ merged, `tests/conformance.py`, the ledger. Ask only what none of them settles.
 
 Write `.plans/<branch name without its prefix>.md`, at most about one screen:
 
+- **After this PR:** one or two sentences on what exists that didn't before, and what it
+  doesn't do yet that a reader might expect (which later PR brings it).
 - **Builds:** the sections and the required tests, exactly as the block names them.
 - **Tests:** for each test, its name, its markers (`spec(...)`, `required(...)` where the
   block names a required test, and that row's section), its tier, and the rule it proves in
@@ -69,10 +71,13 @@ maintainer approves it, changes it, or answers the questions; nothing below star
    `git switch initial-implementation && git pull && git switch -c $ARGUMENTS`.
 2. If the plan has a spec edit (where implementing taught something, or a wording the
    phase issue names), make it first; it goes in the PR's first commit (AGENTS.md step 1).
-3. Write the tests of the plan, marked as planned. Run them and see each one fail **for
+3. Create each new module the plan names as an empty file, so that a test file fails
+   test by test, not as a whole on one `ImportError`.
+4. Write the tests of the plan, marked as planned. Run them and see each one fail **for
    the reason the rule gives**: an assertion about the behaviour, or the missing name the
-   PR adds. A test that passes now proves nothing about this PR: fix the test. Save the
-   output to `.plans/<name>.red.txt`.
+   PR adds. A test that passes now proves nothing about this PR: fix the test. The one
+   exception is a test that something is absent (no exception class, no second reader):
+   say so. Save the output to `.plans/<name>.red.txt`.
 
 ## 4. The code
 
@@ -99,9 +104,11 @@ In this order, all of them, and fix until they pass:
 
 ## 6. One review, at most two passes
 
-Start **one reviewer subagent** with a fresh context. Give it the branch's diff against
-`initial-implementation`, the plan, and the sections it implements, and ask for findings
-in three kinds only:
+Start **one `reviewer` subagent** with a fresh context. Give it the branch's diff against
+`initial-implementation` (with the untracked files), the plan, and the sections it
+implements. Ask it to show each *hollow* finding with a mutant: the rule broken in a
+scratch copy of the code, and the tests still passing. Ask for findings in three kinds
+only:
 
 - **wrong:** the code breaks a rule of those sections or a non-negotiable;
 - **hollow:** a test that would still pass if the rule it names were broken (AGENTS.md's
@@ -109,12 +116,15 @@ in three kinds only:
   a fragment test that asserts it rendered instead of the value it shows);
 - **missing:** a rule of the PR's sections with no test.
 
-Style and taste are not findings. For each finding of kind *wrong*, first write the test
-that shows it, see it fail, then fix. Rerun section 5.
+Style and taste are not findings. Fix every finding of the first pass: for *wrong*, first
+the test that shows it, seen to fail, then the code; for *hollow*, the test, seen to fail
+on the reviewer's mutant; for *missing*, the test. Rerun section 5.
 
-A **second pass** reviews only the diff of those fixes, with a new subagent. What it finds
-is fixed if it is *wrong*, and otherwise recorded. There is no third pass: what is left
-goes into the PR description's *Notes* as "Review finding left unfixed: …, because …".
+A **second pass** reviews only the diff of those fixes, with a new subagent. Fix what it
+finds when the fix is *wrong* in the code, or touches tests only (a *hollow* or *missing*
+finding), each test seen to fail on its mutant first. There is no third pass. A finding
+left unfixed goes into the PR description's *Notes* as "Review finding left unfixed: …",
+with a reason about the code or the risk, never about this process.
 
 ## 7. The PR description, then stop
 
