@@ -48,8 +48,7 @@ def render_fragment(fragment: LiveFragment) -> SafeString:
     The caller has checked the name and the key, and `allowed()` returned true.
     """
     context = {"fragment": fragment, "key": fragment.key, **fragment.context()}
-    # Before the template's queries: a write between them leaves the version older than the
-    # content, so verify mode can report that write rather than never seeing it.
+    # Before the template renders: docs/spec/fragments.md#one-render-path says why.
     version = fragment.version()
     content = render_to_string(fragment.template, context, request=fragment.request)
     attributes: list[tuple[str, object]] = [("data-lf-fragment", fragment.name)]

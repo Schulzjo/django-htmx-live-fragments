@@ -205,6 +205,31 @@ def test_data_lf_version_carries_version(rf: RequestFactory, version: str) -> No
 
 
 @pytest.mark.spec(ONE_RENDER_PATH)
+def test_version_is_called_before_the_template_renders(rf: RequestFactory) -> None:
+    calls: list[str] = []
+
+    class Rendered:
+        def __str__(self) -> str:
+            calls.append("render")
+            return "x"
+
+    def version(self: fragments.LiveFragment) -> str:
+        calls.append("version")
+        return "1"
+
+    probe = define(
+        "probe.ordered",
+        template="probe_context.html",
+        context=lambda self: {"extra": Rendered()},
+        version=version,
+    )
+
+    rendering.render_fragment(probe(rf.get("/"), "2"))
+
+    assert calls == ["version", "render"]
+
+
+@pytest.mark.spec(ONE_RENDER_PATH)
 def test_the_context_is_context_plus_fragment_and_key(rf: RequestFactory) -> None:
     request = rf.get("/")
     plain = define("probe.plain", template="probe_context.html", context=lambda self: {"extra": "x"})
