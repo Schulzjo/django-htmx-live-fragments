@@ -49,7 +49,7 @@ clean, stop and say what is in it.
 Answer from the repository before asking: the spec, the decisions, the code already
 merged, `tests/conformance.py`, the ledger. Ask only what none of them settles.
 
-## 2. Write the plan and stop
+## 2. Write the plan, and stop if it needs a decision
 
 Write `.plans/<branch name without its prefix>.md`, at most about one screen:
 
