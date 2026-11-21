@@ -71,6 +71,13 @@ def _read_settings() -> Settings:
     return result
 
 
+def unknown_keys() -> list[object]:
+    """The keys of `LIVE_FRAGMENTS` that name no setting, after the settings are checked."""
+    live_settings()
+    known = {field.name for field in fields(Settings)}
+    return [key for key in getattr(settings, "LIVE_FRAGMENTS", {}) if key not in known]
+
+
 def _require_type(result: Settings, key: str, kind: type, described: str) -> None:
     if not isinstance(getattr(result, key), kind):
         _reject(result, key, f"must be {described}")
