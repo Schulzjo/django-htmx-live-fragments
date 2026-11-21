@@ -153,7 +153,10 @@ and the refresh view both call it, and both emit the wrapper:
   `user`). Its context is `context()` plus `fragment` (the instance) and `key`; on a clash,
   `context()` wins.
 - An unkeyed fragment has no `data-lf-key`, and its `hx-get` is `/_live/f/<name>/`.
-- `data-lf-version` carries `version()`, and is omitted when it is `None`.
+- `data-lf-version` carries `version()`, and is omitted when it is `None`. `version()` is
+  called before the template renders: a write between the two leaves the version older
+  than the content, so [verify mode](client.md#verify-mode) checks the fragment again
+  rather than taking a stale one for fresh.
 - `data-lf-at` is the server time, in milliseconds, at which the **request started**,
   recorded before the view runs; the client derives `since` from it
   ([stream.md](stream.md#stream-lifecycle)). Every read the page makes comes later, so no

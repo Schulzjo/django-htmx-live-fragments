@@ -66,3 +66,50 @@ def test_live_fragments_is_read_in_conf_only() -> None:
     ]
 
     assert readers == ["conf.py"]
+
+
+# Each renders a template, or makes something that does; render_fragment is their only user.
+RENDERING_NAMES = {
+    "render_to_string",
+    "get_template",
+    "select_template",
+    "Template",
+    "Engine",
+    "engines",
+    "TemplateResponse",
+    "SimpleTemplateResponse",
+    "render",
+    "from_string",
+    "inclusion_tag",
+}
+
+
+def _rendering_uses(path: Path) -> Iterator[tuple[int, str, str | None]]:
+    """Each import of a rendering name, as `None`, and each call, with the function it is in."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            # The imported name, not its alias: `render_to_string as _render` still counts.
+            for alias in node.names:
+                if alias.name in RENDERING_NAMES:
+                    yield node.lineno, alias.name, None
+        elif isinstance(node, ast.Call):
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+            if name in RENDERING_NAMES:
+                inside = [f.name for f in functions if f.lineno <= node.lineno <= (f.end_lineno or f.lineno)]
+                yield node.lineno, name, inside[-1] if inside else "<module>"
+
+
+@pytest.mark.spec("fragments.md#one-render-path")
+def test_render_fragment_is_the_only_render_path() -> None:
+    offenders = [
+        f"{path.relative_to(PACKAGE_ROOT)}:{lineno} {'imports' if function is None else 'calls'} {name}"
+        for path in sorted(PACKAGE_ROOT.rglob("*.py"))
+        for lineno, name, function in _rendering_uses(path)
+        # rendering.py imports them, and calls them only inside render_fragment.
+        if path.name != "rendering.py" or function not in (None, "render_fragment")
+    ]
+
+    assert offenders == []

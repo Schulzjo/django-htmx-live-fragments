@@ -1,12 +1,14 @@
 from django.contrib.staticfiles.views import serve
 from django.urls import URLPattern
 from django.urls import URLResolver
+from django.urls import include
 from django.urls import path
 from django.urls import re_path
 
 from tests.project.testapp import views
 
 urlpatterns: list[URLPattern | URLResolver] = [
+    path("_live/", include("django_live_fragments.urls")),
     path("harness/", views.harness),
     path("notes/<int:pk>/rename/", views.rename_note),
     # uvicorn serves no static files, and staticfiles_urlpatterns() is empty unless DEBUG.
