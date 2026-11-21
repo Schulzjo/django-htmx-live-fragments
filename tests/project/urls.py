@@ -8,6 +8,7 @@ from tests.project.testapp import views
 
 urlpatterns: list[URLPattern | URLResolver] = [
     path("harness/", views.harness),
+    path("notes/<int:pk>/rename/", views.rename_note),
     # uvicorn serves no static files, and staticfiles_urlpatterns() is empty unless DEBUG.
     re_path(r"^static/(?P<path>.*)$", serve, {"insecure": True}),
 ]
