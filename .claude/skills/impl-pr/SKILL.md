@@ -104,6 +104,11 @@ Implement until the planned tests pass, and nothing beyond the plan. While doing
 - **Where the spec and the code disagree**, the spec wins. If implementing shows the spec
   is wrong or can't be built as written, stop and ask: the fix is a spec edit, and maybe a
   decision file, which the maintainer decides. Never let the code quietly differ.
+- **Where the spec leaves a choice open** that a user or another section could observe
+  (an order, a default, what happens first), the code doesn't settle it alone. Plan it as a
+  question with the spec edit that would pin it. If it comes up after the plan, make that
+  spec edit with a test that pins the choice, and name it in the report and the PR
+  description, where the maintainer accepts or reverses it.
 - **A test that needs more than the plan named** (a fixture, a test-project model) is
   fine; say which test needs it.
 - **Comments** follow AGENTS.md's conventions: a non-obvious present fact, no history.
@@ -135,7 +140,9 @@ finding, with the test that would catch it. Ask for findings in three kinds only
   a fragment test that asserts it rendered instead of the value it shows);
 - **missing:** a rule of the PR's sections with no test.
 
-Style and taste are not findings. Fix every finding of the first pass: for *wrong*, first
+Style and taste are not findings, and neither is a suggestion: one that would settle a
+choice the spec leaves open goes by section 4, never into the code on its own. Fix every
+finding of the first pass: for *wrong*, first
 the test that shows it, seen to fail, then the code; for *hollow*, the test, seen to fail
 on the reviewer's mutant; for *missing*, the test. Rerun section 5.
 
