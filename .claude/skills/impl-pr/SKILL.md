@@ -71,7 +71,8 @@ Write `.plans/<branch name without its prefix>.md`, at most about one screen:
 
 Then stop only if the plan has one of these:
 
-- a spec edit;
+- a spec edit. One the phase plan names, in the words it gives, is not one: it was
+  approved with the phase plan;
 - a public name the spec doesn't list (it needs a decision file: non-negotiable 6);
 - a proposed split;
 - a change to what code an earlier PR merged does. An addition the phase plan names (a new
@@ -130,7 +131,11 @@ In this order, all of them, and fix until they pass:
 Start **one `reviewer` subagent** with a fresh context. Give it the branch's diff against
 `initial-implementation` (with the untracked files), the plan, and the sections it
 implements. Ask it to show each *hollow* finding with a mutant: the rule broken in a
-scratch copy of the code, and the tests still passing. Give it the plan's *Hard to test*
+scratch copy of the code, and the tests still passing. A mutant is a mistake someone could
+make in good faith while changing the code: a check dropped, a step moved, a value read
+from the wrong place. A structural scan (`tests/test_boundaries.py`) is a tripwire for those
+mistakes; a mutant written only to slip past it (`getattr` with a string, an alias, a read
+through an object another function returns) is not a finding. Give it the plan's *Hard to test*
 list, and ask it to try a mutant for each: one that passes is a *hollow* or *missing*
 finding, with the test that would catch it. Ask for findings in three kinds only:
 

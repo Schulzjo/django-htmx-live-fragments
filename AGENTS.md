@@ -13,6 +13,7 @@ spec file for the area you're changing before changing it.
 uv sync                                  # create the venv with every dev tool
 uv run pytest                            # the server tests: in-process, no browser
 uv run pytest tests/test_package.py::test_system_checks_pass   # one test
+uv run --with 'django>=5.2,<5.3' python -m pytest   # on another Django; the bare pytest script ignores --with
 uv run playwright install                # once: the browsers the browser tests drive
 uv run pytest -m browser                 # the browser tests, in Chromium
 uv run pytest -m browser --browser firefox --browser webkit    # in the other engines
@@ -100,8 +101,8 @@ new, later-dated file that supersedes the old one.
 
 **The initial implementation** is planned by `/impl-plan`, one plan per phase in `.plans/`.
 Each PR of a phase is built by `/impl-pr <branch>` in a new session, which follows the
-steps above: it stops after the plan only when the plan has a spec edit, a public name the
-spec doesn't list, a proposed split, or a change to what merged code does, and otherwise
+steps above: it stops after the plan only when the plan has a spec edit the phase plan
+doesn't name, a public name the spec doesn't list, a proposed split, or a change to what merged code does, and otherwise
 ends with the PR open and its CI run, for the maintainer to merge.
 It also keeps the phase's issue current: it posts the issue when the phase's first PR
 starts, and ticks the PRs merged since.
