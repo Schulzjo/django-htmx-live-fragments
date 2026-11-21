@@ -3,6 +3,8 @@
 import threading
 import time
 
+from django_live_fragments.backends.base import Backend
+from django_live_fragments.backends.base import Subscription
 from django_live_fragments.backends.memory import MemoryBackend
 
 
@@ -37,3 +39,22 @@ class SlowBackend(MemoryBackend):
         with SlowBackend._count:
             SlowBackend.built += 1
         super().__init__()
+
+
+class NotMemoryBackend(Backend):
+    """A backend that isn't a `MemoryBackend`, for the deploy check; it is never built."""
+
+    def publish(self, topic: str) -> None:
+        raise NotImplementedError
+
+    async def subscribe(self, topics: list[str]) -> Subscription:
+        raise NotImplementedError
+
+    async def last_published(self, topics: list[str]) -> dict[str, int]:
+        raise NotImplementedError
+
+    async def last_gap(self) -> int | None:
+        raise NotImplementedError
+
+    def confirmed_time(self) -> int:
+        raise NotImplementedError

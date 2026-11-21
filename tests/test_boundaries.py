@@ -42,30 +42,30 @@ def test_the_package_imports_only_django_and_the_standard_library() -> None:
     assert offenders == []
 
 
-def _reads_live_fragments(path: Path) -> bool:
+def _live_fragments_reads(path: Path) -> Iterator[str]:
+    """The function around each read of `LIVE_FRAGMENTS`, by attribute or by `getattr`."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr == "LIVE_FRAGMENTS":
-            return True
-        if (
+        if (isinstance(node, ast.Attribute) and node.attr == "LIVE_FRAGMENTS") or (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
             and node.func.id == "getattr"
             and any(isinstance(arg, ast.Constant) and arg.value == "LIVE_FRAGMENTS" for arg in node.args)
         ):
-            return True
-    return False
+            yield _enclosing(functions, node)
 
 
 @pytest.mark.spec("settings.md#settings")
 def test_live_fragments_is_read_in_conf_only() -> None:
-    readers = [
-        str(path.relative_to(PACKAGE_ROOT))
+    # Two readers: the one that checks the known keys, and the one W002 asks for the others.
+    readers = {
+        (str(path.relative_to(PACKAGE_ROOT)), function)
         for path in sorted(PACKAGE_ROOT.rglob("*.py"))
-        if _reads_live_fragments(path)
-    ]
+        for function in _live_fragments_reads(path)
+    }
 
-    assert readers == ["conf.py"]
+    assert readers == {("conf.py", "_read_settings"), ("conf.py", "unknown_keys")}
 
 
 # Each renders a template, or makes something that does; render_fragment is their only user.
@@ -102,6 +102,11 @@ def _rendering_uses(path: Path) -> Iterator[tuple[int, str, str | None]]:
                 yield node.lineno, name, inside[-1] if inside else "<module>"
 
 
+# Where a rendering name may appear outside render_fragment: E001 loads each fragment's
+# template, which compiles it and renders nothing (settings.md#system-checks).
+LOADERS = {("checks.py", "get_template"): {None, "_template_problem"}}
+
+
 @pytest.mark.spec("fragments.md#one-render-path")
 def test_render_fragment_is_the_only_render_path() -> None:
     offenders = [
@@ -109,7 +114,8 @@ def test_render_fragment_is_the_only_render_path() -> None:
         for path in sorted(PACKAGE_ROOT.rglob("*.py"))
         for lineno, name, function in _rendering_uses(path)
         # rendering.py imports them, and calls them only inside render_fragment.
-        if path.name != "rendering.py" or function not in (None, "render_fragment")
+        if (path.name != "rendering.py" or function not in (None, "render_fragment"))
+        and function not in LOADERS.get((str(path.relative_to(PACKAGE_ROOT)), name), set())
     ]
 
     assert offenders == []
