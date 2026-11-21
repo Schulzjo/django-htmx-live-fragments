@@ -4,6 +4,7 @@ See docs/spec/settings.md. Times are in seconds.
 """
 
 import math
+import threading
 from dataclasses import dataclass
 from dataclasses import fields
 from functools import cache
@@ -35,9 +36,19 @@ class Settings:
     STREAM_MAX_AGE: float = 900
 
 
-@cache
+_reading = threading.Lock()
+
+
 def live_settings() -> Settings:
     """Read and check `LIVE_FRAGMENTS` on first use, and again after it changes."""
+    # One reader at a time: functools.cache lets racing first callers each build their own
+    # Settings, and get_backend() takes another Settings object for changed settings.
+    with _reading:
+        return _read_settings()
+
+
+@cache
+def _read_settings() -> Settings:
     given = getattr(settings, "LIVE_FRAGMENTS", {})
     if not isinstance(given, dict):
         msg = f"LIVE_FRAGMENTS must be a dict, not {type(given).__name__}."
@@ -94,4 +105,4 @@ def debug() -> bool:
 @receiver(setting_changed)
 def _forget_settings(*, setting: str, **kwargs: object) -> None:
     if setting == "LIVE_FRAGMENTS":
-        live_settings.cache_clear()
+        _read_settings.cache_clear()
