@@ -11,6 +11,8 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("_live/", include("django_live_fragments.urls")),
     path("harness/", views.harness),
     path("notes/<int:pk>/rename/", views.rename_note),
+    path("rooms/<int:pk>/", views.room_page),
+    path("rooms/<int:pk>/unscoped/", views.room_page_unscoped),
     # uvicorn serves no static files, and staticfiles_urlpatterns() is empty unless DEBUG.
     re_path(r"^static/(?P<path>.*)$", serve, {"insecure": True}),
 ]
