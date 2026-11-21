@@ -11,7 +11,7 @@ non-negotiables, conventions and traps apply to every line you write.
 
 **Before anything else:** if this conversation already contains work on another PR, stop
 and ask the maintainer to start a new session. One PR, one session, one branch. A
-`spike/` branch is not built by this skill: it answers a question and is never merged.
+`spike/` branch is not built by this skill: `/spike` runs it, and it is never merged.
 
 The phase issue says *what* this PR builds; the spec says *how it behaves*. You add the
 code and the tests, never design. The spec is the finished design of 0.1.0: don't review
@@ -76,7 +76,9 @@ Then stop only if the plan has one of these:
 - a public name the spec doesn't list (it needs a decision file: non-negotiable 6);
 - a proposed split;
 - a change to what code an earlier PR merged does. An addition the phase plan names (a new
-  export, a new step in `ready()`) is not one.
+  export, a new step in `ready()`) is not one;
+- a test of a non-negotiable made looser: a scan in `tests/test_boundaries.py` that
+  allows one more module, function or call, or a check that accepts more than before.
 
 If it stops, say the plan is ready for review, with its path, what made it stop, and the
 questions. The maintainer approves it, changes it, or answers the questions; nothing below
@@ -92,7 +94,7 @@ for the maintainer to override.
    phase issue names), make it first; it goes in the PR's first commit (AGENTS.md step 1).
 3. Create each new module the plan names as an empty file, so that a test file fails
    test by test, not as a whole on one `ImportError`.
-4. Write the tests of the plan, marked as planned. Run them and see each one fail **for
+4. Write the tests of the plan, marked as planned, by AGENTS.md's *Writing tests*. Run them and see each one fail **for
    the reason the rule gives**: an assertion about the behaviour, or the missing name the
    PR adds. A test that passes now proves nothing about this PR: fix the test. The one
    exception is a test that something is absent (no exception class, no second reader):
@@ -125,6 +127,9 @@ In this order, all of them, and fix until they pass:
    those tiers, and in the browser whenever non-negotiable 5 asks for it.
 3. `uv run pytest --spec-report`: each of this PR's sections shows its marked tests and
    each of its required tests says `written`. If not, the PR isn't done.
+4. If the PR's block names a mutmut run: add the modules it names to `only_mutate` in
+   `[tool.mutmut]` (that line is part of the PR), then `uv run mutmut run` and
+   `uv run mutmut results`. Keep the survivors in those modules for the review.
 
 ## 6. One review, at most two passes
 
@@ -135,7 +140,10 @@ scratch copy of the code, and the tests still passing. A mutant is a mistake som
 make in good faith while changing the code: a check dropped, a step moved, a value read
 from the wrong place. A structural scan (`tests/test_boundaries.py`) is a tripwire for those
 mistakes; a mutant written only to slip past it (`getattr` with a string, an alias, a read
-through an object another function returns) is not a finding. Give it the plan's *Hard to test*
+through an object another function returns) is not a finding. Give it mutmut's survivors,
+if section 5 ran it: each is a *hollow* or *missing* finding, or an equivalent mutant the
+reviewer says is one; its own mutants then go where mutmut doesn't look (decorated
+functions, module-level constants, exception types). Give it the plan's *Hard to test*
 list, and ask it to try a mutant for each: one that passes is a *hollow* or *missing*
 finding, with the test that would catch it. Ask for findings in three kinds only:
 

@@ -31,7 +31,7 @@ follows: Why / After this phase / PRs / Not in this phase / Notes / Done when / 
 ## Revising
 
 When phases are named with the command, read their files and what changed since they were
-written (`git log -p docs/` since the file's date, the spike issues' results). Change only
+written (`git log -p docs/` since the file's date, the spike notes `.plans/spike-*.md`). Change only
 those phases, and the coverage file; a PR already merged keeps its place. Say in the
 summary what moved and why.
 

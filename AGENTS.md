@@ -26,6 +26,7 @@ uv run ruff format .                     # format (also formats Python blocks in
 uv run mypy                              # type-check src/ and tests/, strict
 uv run pre-commit run --all-files        # every hook, as CI runs them
 uv run pytest --spec-report              # each spec section and required test, and the tests proving it
+uv run mutmut run && uv run mutmut results   # mutants of the modules in [tool.mutmut]; by hand, no gate
 ```
 
 Before handing work back, run, in order: `ruff check --fix`, `ruff check`, `ruff format`,
@@ -102,8 +103,11 @@ new, later-dated file that supersedes the old one.
 **The initial implementation** is planned by `/impl-plan`, one plan per phase in `.plans/`.
 Each PR of a phase is built by `/impl-pr <branch>` in a new session, which follows the
 steps above: it stops after the plan only when the plan has a spec edit the phase plan
-doesn't name, a public name the spec doesn't list, a proposed split, or a change to what merged code does, and otherwise
-ends with the PR open and its CI run, for the maintainer to merge.
+doesn't name, a public name the spec doesn't list, a proposed split, a change to what
+merged code does, or a looser test of a non-negotiable, and otherwise ends with the PR
+open and its CI run, for the maintainer to merge. A phase-0 spike is run by
+`/spike <branch>` in a new session, in a worktree of its own, and ends with a note for
+the maintainer's review.
 It also keeps the phase's issue current: it posts the issue when the phase's first PR
 starts, and ticks the PRs merged since.
 
@@ -170,6 +174,51 @@ don't catch.
 - **Django templates:** `{# … #}` is single-line only; across two lines it renders as text,
   with a 200, on every page. Use `{% comment %}…{% endcomment %}` for anything longer. A
   typo'd `{{ var }}` renders as an empty string, and `{% if a == b %}` doesn't coerce types.
+
+## Writing tests
+
+A test proves its rule only if breaking the rule makes it fail. Where that is in doubt,
+break the rule in a scratch copy and run the test against it (a *mutant*): a mistake made
+in good faith, such as a check dropped, a step moved or a value read from the wrong place.
+
+- **Assert what only this rule produces.** A substring that another error message also
+  contains, or a bad value that a later check rejects anyway, passes with the rule gone.
+  Assert the message's prefix (`LIVE_FRAGMENTS['KEY']`) and give each case its own reason
+  to fail.
+- **Trust a caught mutant only when the test that is meant to catch it does so alone.**
+  Test order, a cached setting from the test before, or SQLite reusing a primary key can
+  catch it by accident: run that test alone, or the suite without it.
+- **Access control:** in a test that another user's key gets a 403, the requester owns an
+  object too, or a lookup that ignores the key also finds nothing. Validation that holds
+  whatever `allowed()` says is also tested with `allowed()` false.
+- **"Comes only from X":** send the value through every other source as well: the query
+  string, a header (htmx sends its own `HX-*`), a cookie, the body.
+- **A rule about every path is tested on every path** its section names: `Client` and
+  `AsyncClient`, the ASGI handler, the tag and the refresh view.
+- **"Does nothing else":** the probe overrides and records every hook, and asserts after
+  the last call, not between calls.
+- **"Exactly these, no more":** count what the rule counts (the check registry, not the
+  check IDs), and add a test for one more.
+- **"Never normalised":** test with a well-formed value a normalisation would change
+  (mixed case, `0`), not only with malformed values that fail before it.
+- **Regexes:** the bad cases include a non-ASCII digit (`٣`), and the good cases a
+  one-character value; otherwise `\d` for `[0-9]` and `+` for `*` pass.
+- **A test double raises what the real dependency raises.** redis' and valkey's
+  connection and timeout errors are not `OSError`s, so a fake raising the built-in
+  `ConnectionError` passes an `except OSError` that a real bus failure falls through.
+- **An exception that must propagate** is asserted with `pytest.raises` and the default
+  test client. `Client(raise_request_exception=False)` also passes a view that swallows
+  it into a 500.
+- **An order or a race:** hook the step the rule is about (slow it, or run the competing
+  call from inside it). Slowing the step next to it doesn't widen the window, and a lock
+  with two halves needs a mutant for each half.
+- **The scans in `tests/test_boundaries.py`** are tripwires for honest mistakes (an
+  import, a direct read, a call in the wrong function), not proofs against deliberate
+  evasion: don't extend them to `getattr` by string or aliases.
+- **mutmut** mutates the modules in `[tool.mutmut]`'s `only_mutate`. It skips decorated
+  functions, module-level constants (the regexes) and the exception types in `except`;
+  mutants for those are written by hand. `process_isolation = "forkserver"` is needed on
+  macOS, where `fork` reports the survivors as timeouts.
 
 ## Traps
 
