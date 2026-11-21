@@ -30,3 +30,6 @@ test-results/
 .reviews*/
 .claude/settings.local.json
 .claude/agent-memory/
+
+# mutmut: its working copy of the source and the tests
+mutants/

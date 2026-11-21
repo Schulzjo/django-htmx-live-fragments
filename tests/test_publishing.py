@@ -24,6 +24,7 @@ from django_live_fragments import backends
 from django_live_fragments import conf
 from django_live_fragments import publishing
 from django_live_fragments.backends.memory import MemoryBackend
+from tests.backends import BusError
 from tests.backends import RecordingBackend
 from tests.backends import SlowBackend
 from tests.project.testapp.models import Note
@@ -158,7 +159,7 @@ def test_a_failed_publish_logs_the_topic_and_the_request_succeeds(
     assert [(record.name, record.levelname) for record in errors] == [("django_live_fragments", "ERROR")]
     assert repr(note_topic(note.pk)) in errors[0].getMessage()
     assert errors[0].exc_info is not None
-    assert errors[0].exc_info[0] is ConnectionError
+    assert errors[0].exc_info[0] is BusError
 
 
 @pytest.mark.spec(REFRESH)
