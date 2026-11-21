@@ -20,12 +20,16 @@ class RecordingBackend(MemoryBackend):
         super().publish(topic)
 
 
+class BusError(Exception):
+    """What a client library raises when the bus is down: like theirs, not an `OSError`."""
+
+
 class RaisingBackend(MemoryBackend):
     """A backend whose bus is down: every publish raises."""
 
     def publish(self, topic: str) -> None:
         msg = "the bus is down"
-        raise ConnectionError(msg)
+        raise BusError(msg)
 
 
 class SlowBackend(MemoryBackend):

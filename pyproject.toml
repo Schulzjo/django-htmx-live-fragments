@@ -41,6 +41,7 @@ dev = [
   { include-group = "browser" },
   { include-group = "lint" },
   { include-group = "test" },
+  "mutmut>=3.8.1",
 ]
 test = [
   "pytest>=9.2",
@@ -167,3 +168,21 @@ ini_options.filterwarnings = [
 ]
 ini_options.asyncio_default_fixture_loop_scope = "function"
 ini_options.asyncio_mode = "strict"
+
+# ==== mutmut ====
+[tool.mutmut]
+# A trial, run by hand (`uv run mutmut run`): the publishing and security code only.
+source_paths = [ "src/" ]
+# The conformance plugin reads the spec and the decisions at collection.
+also_copy = [ "docs/" ]
+# Under the default "fork", mutants on macOS time out though their tests fail in a second.
+process_isolation = "forkserver"
+# The mutated copy imports mutmut, which this scan of the package's imports rightly refuses.
+pytest_add_cli_args = [
+  "--deselect=tests/test_boundaries.py::test_the_package_imports_only_django_and_the_standard_library",
+]
+only_mutate = [
+  "src/django_live_fragments/fragments.py",
+  "src/django_live_fragments/publishing.py",
+  "src/django_live_fragments/views.py",
+]
