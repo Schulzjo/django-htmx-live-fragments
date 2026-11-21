@@ -57,8 +57,11 @@ Write `.plans/<branch name without its prefix>.md`, at most about one screen:
   one line, quoted from the spec where a sentence states it.
 - **Code:** the files created or changed, and every public name added. A public name the
   spec doesn't list needs a decision file (non-negotiable 6): don't plan one, ask.
-- **Size:** an estimate of the lines of code and of tests. Above about 400 together,
-  propose a split into two PRs, each with its own sections and tests.
+- **Size:** an estimate of the lines of code and of tests. Above about 200 lines of code,
+  propose a split into two PRs, each with its own sections and tests; tests may take as
+  many lines as the rules need.
+- **Hard to test:** each rule you think no test can prove, with the reason. This is a
+  claim for the reviewer to try with a mutant (section 6), not a decision: plan no gap.
 - **Questions:** where the spec leaves a choice this PR can't avoid, or seems to say two
   things. Each with your recommended answer. None is a reason not to finish the plan.
 
@@ -107,8 +110,9 @@ In this order, all of them, and fix until they pass:
 Start **one `reviewer` subagent** with a fresh context. Give it the branch's diff against
 `initial-implementation` (with the untracked files), the plan, and the sections it
 implements. Ask it to show each *hollow* finding with a mutant: the rule broken in a
-scratch copy of the code, and the tests still passing. Ask for findings in three kinds
-only:
+scratch copy of the code, and the tests still passing. Give it the plan's *Hard to test*
+list, and ask it to try a mutant for each: one that passes is a *hollow* or *missing*
+finding, with the test that would catch it. Ask for findings in three kinds only:
 
 - **wrong:** the code breaks a rule of those sections or a non-negotiable;
 - **hollow:** a test that would still pass if the rule it names were broken (AGENTS.md's
@@ -133,6 +137,9 @@ and AGENTS.md steps 3 and 4: the title as a conventional commit; what changed an
 *Notes* for trade-offs, traps hit and findings left unfixed; `Spec:` with the sections;
 `Part of #N`, or `Closes #N` for the phase's last PR; your own `Co-Authored-By` line,
 naming your actual model. No placeholder in brackets and no HTML comment survives.
+A trap is described by the code, for someone who will change it ("a test that waits
+through `asyncio.to_thread` wakes the event loop itself, so it can't see a publish that
+doesn't"), never by how it was found: no review pass, no mutant, no session.
 
 Then report in chat, briefly:
 

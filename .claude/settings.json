@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -r '.tool_input.file_path // .tool_response.filePath' | { read -r f; if [[ \"$f\" == *.py ]]; then cd \"$CLAUDE_PROJECT_DIR\" && uv run ruff check --fix \"$f\" 2>&1 | grep -v 'Fixed\\|Checked' || true && uv run ruff format \"$f\" 2>&1 | grep -v 'Formatted' || true; fi; }",
+            "command": "jq -r '.tool_input.file_path // .tool_response.filePath' | { read -r f; if [[ \"$f\" == *.py ]]; then cd \"$CLAUDE_PROJECT_DIR\" && uv run ruff check --fix --unfixable F401,I001 \"$f\" 2>&1 | grep -v 'Fixed\\|Checked' || true && uv run ruff format \"$f\" 2>&1 | grep -v 'Formatted' || true; fi; }",
             "statusMessage": "Auto-fixing Python style...",
             "async": true
           }

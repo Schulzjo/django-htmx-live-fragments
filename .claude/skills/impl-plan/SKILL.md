@@ -42,7 +42,8 @@ summary what moved and why.
 - **PRs** as a checklist, each `<prefix>/<slug>` by AGENTS.md's branch rules, with:
   the 1–3 sections it implements; the required tests it writes, by their row names; the
   tier of each; the tooling it adds; seeds; notes. A PR is small enough to review in one
-  sitting: as a guide, at most about 400 lines of code and tests.
+  sitting: as a guide, at most about 200 lines of code; tests may take as many lines as
+  the rules need.
 - **Done when:** `--spec-report` shows a marked test for each of the phase's sections
   and `written` for each of its required tests, and the tiers' CI jobs pass.
 - Spikes run on `spike/` branches that are never merged; each states its question, the
