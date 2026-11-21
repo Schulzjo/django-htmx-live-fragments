@@ -86,6 +86,11 @@ def _reject(result: Settings, key: str, reason: str) -> None:
     raise ImproperlyConfigured(msg)
 
 
+def debug() -> bool:
+    """Django's `DEBUG`, read here so that every setting the package reads is read in one module."""
+    return bool(settings.DEBUG)
+
+
 @receiver(setting_changed)
 def _forget_settings(*, setting: str, **kwargs: object) -> None:
     if setting == "LIVE_FRAGMENTS":
