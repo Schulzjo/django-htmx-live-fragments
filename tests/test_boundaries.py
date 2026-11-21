@@ -113,3 +113,113 @@ def test_render_fragment_is_the_only_render_path() -> None:
     ]
 
     assert offenders == []
+
+
+# Where a request holds what the client sent, or what is derived from it. The refresh view
+# reads none of them: `name` and `key` reach it as arguments, from the path.
+# `rendering.py` reaches `META` or the scope only in `_store`, for its own stamp.
+CLIENT_DATA = {
+    "GET",
+    "POST",
+    "COOKIES",
+    "FILES",
+    "headers",
+    "body",
+    "META",
+    "environ",
+    "scope",
+    "read",
+    "readline",
+    "readlines",
+    "path",
+    "path_info",
+    "get_full_path",
+    "build_absolute_uri",
+    "get_host",
+    "get_port",
+    "get_signed_cookie",
+    "resolver_match",
+    "content_type",
+    "content_params",
+    "encoding",
+    "method",
+    "scheme",
+    "is_secure",
+    "accepts",
+    "accepted_types",
+    "upload_handlers",
+}
+CLIENT_DATA_READERS: dict[tuple[str, str], set[str]] = {("rendering.py", "_store"): {"META", "scope"}}
+
+
+def _enclosing(functions: list[ast.FunctionDef | ast.AsyncFunctionDef], node: ast.AST) -> str:
+    lineno = getattr(node, "lineno", 0)
+    inside = [f.name for f in functions if f.lineno <= lineno <= (f.end_lineno or f.lineno)]
+    return inside[-1] if inside else "<module>"
+
+
+def _client_data_reads(path: Path) -> Iterator[tuple[int, str, str]]:
+    """Each attribute of `CLIENT_DATA` read, by name or by `getattr`, with its function."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
+    for node in ast.walk(tree):
+        attr = None
+        if isinstance(node, ast.Attribute):
+            attr = node.attr
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in {"getattr", "hasattr"}
+            and len(node.args) > 1
+            and isinstance(node.args[1], ast.Constant)
+        ):
+            attr = str(node.args[1].value)
+        if attr in CLIENT_DATA:
+            yield getattr(node, "lineno", 0), attr, _enclosing(functions, node)
+
+
+@pytest.mark.spec("security.md#trust-model")
+def test_client_data_is_read_only_in_the_views() -> None:
+    offenders = [
+        f"{path.relative_to(PACKAGE_ROOT)}:{lineno} reads .{attr} in {function}"
+        for path in sorted(PACKAGE_ROOT.rglob("*.py"))
+        for lineno, attr, function in _client_data_reads(path)
+        if attr not in CLIENT_DATA_READERS.get((str(path.relative_to(PACKAGE_ROOT)), function), set())
+    ]
+
+    assert offenders == []
+
+
+@pytest.mark.spec("security.md#trust-model")
+def test_rendering_reads_only_its_stamp_from_the_request() -> None:
+    # `_store` returns all of META or the scope; only `request_start` may look into it, by STARTED_AT.
+    path = PACKAGE_ROOT / "rendering.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
+    callers = {
+        _enclosing(functions, node)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_store"
+    }
+    (request_start,) = (f for f in functions if f.name == "request_start")
+    store_uses = [
+        node
+        for node in ast.walk(request_start)
+        if isinstance(node, ast.Name) and node.id == "store" and isinstance(node.ctx, ast.Load)
+    ]
+    looked_up = [
+        ast.unparse(node.slice)
+        for node in ast.walk(request_start)
+        if isinstance(node, ast.Subscript) and ast.unparse(node.value) == "store"
+    ]
+    lookups_in = [
+        ast.unparse(node.left)
+        for node in ast.walk(request_start)
+        if isinstance(node, ast.Compare) and any(ast.unparse(c) == "store" for c in node.comparators)
+    ]
+
+    assert callers == {"request_start"}
+    assert set(looked_up) == {"STARTED_AT"}
+    assert set(lookups_in) == {"STARTED_AT"}
+    # Each use of `store` is one of those subscripts or that `in` test: no `.get()`, no iteration.
+    assert len(store_uses) == len(looked_up) + len(lookups_in)
