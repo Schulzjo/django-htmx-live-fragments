@@ -1,6 +1,6 @@
 ---
 name: impl-pr
-description: Implement one PR of a phase of the initial implementation, end to end - plan (stopping for the maintainer only where it needs a decision), marked tests seen to fail, code, checks, one bounded review, PR description. Run in a new session per PR.
+description: Implement one PR of a phase of the initial implementation, end to end - plan (stopping for the maintainer only where it needs a decision), marked tests seen to fail, code, checks, one bounded review, the PR opened for the maintainer to merge. Run in a new session per PR.
 argument-hint: "[branch from the phase issue, e.g. feat/settings; default: the next unticked PR]"
 disable-model-invocation: true
 ---
@@ -18,6 +18,10 @@ code and the tests, never design. The spec is the finished design of 0.1.0: don'
 it, don't extend it.
 
 ## 1. Find the PR and read what it builds
+
+First `git switch initial-implementation && git pull`: the previous session leaves its
+branch checked out, and what is merged is read from this branch. If the working tree isn't
+clean, stop and say what is in it.
 
 1. **The PR's block:** in the `.plans/phase-*.md` whose checklist names `$ARGUMENTS`. With
    no branch given, take the first unticked PR of the lowest-numbered phase whose issue is
@@ -70,7 +74,8 @@ Then stop only if the plan has one of these:
 - a spec edit;
 - a public name the spec doesn't list (it needs a decision file: non-negotiable 6);
 - a proposed split;
-- a change to code an earlier PR merged.
+- a change to what code an earlier PR merged does. An addition the phase plan names (a new
+  export, a new step in `ready()`) is not one.
 
 If it stops, say the plan is ready for review, with its path, what made it stop, and the
 questions. The maintainer approves it, changes it, or answers the questions; nothing below
@@ -140,7 +145,7 @@ finding), each test seen to fail on its mutant first. There is no third pass. A 
 left unfixed goes into the PR description's *Notes* as "Review finding left unfixed: …",
 with a reason about the code or the risk, never about this process.
 
-## 7. The PR description, then stop
+## 7. The PR description, the PR, then stop
 
 Write the PR description to `.plans/<name>.pr.md`, by `.github/pull_request_template.md`
 and AGENTS.md steps 3 and 4: the title as a conventional commit; what changed and why;
@@ -153,8 +158,17 @@ A trap is described by the code, for someone who will change it ("a test that wa
 through `asyncio.to_thread` wakes the event loop itself, so it can't see a publish that
 doesn't"), never by how it was found: no review pass, no mutant, no session.
 
+Then commit, push and open the PR: running `/impl-pr` is the maintainer's request for that
+(AGENTS.md step 6), never for merging. The spec edit, if any, goes in the first commit;
+the commit message is the PR's title and description. Open it against
+`initial-implementation` with the description's title and the rest as its body (`gh pr
+create --base initial-implementation --title … --body-file …`), and wait for CI (`gh pr
+checks --watch`). A failing check is fixed on the branch, section 5 rerun, and pushed; if
+it still fails, say so in the report.
+
 Then report in chat, briefly:
 
+- the PR's link, and its CI result;
 - the tests: how many, seen to fail first, now passing;
 - the checks run, and the tiers;
 - the review: findings per pass, what was fixed, what is in *Notes*;
@@ -162,6 +176,6 @@ Then report in chat, briefly:
 - any spec edit, and any question still open;
 - if the plan didn't stop: its questions, each with the answer taken.
 
-Stop there. Commit, push and open the PR only when the maintainer asks (AGENTS.md step 6);
-the spec edit, if any, goes in the first commit. The PR's box in the phase issue is ticked
-by the next `/impl-pr` once the PR is merged (step 1).
+Stop there: the maintainer reviews the PR and merges it, or asks for changes in this
+session. The PR's box in the phase issue is ticked by the next `/impl-pr` once the PR is
+merged (step 1).

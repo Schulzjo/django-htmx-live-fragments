@@ -92,15 +92,17 @@ new, later-dated file that supersedes the old one.
 5. **Branches:** `feat/`, `fix/`, `docs/`, `chore/`, `ci/` plus a slug that names the
    content, not a phase number. `spike/` branches are never merged. PR titles are
    conventional commits (`feat: …`, `fix: …`, `feat!: …` for a breaking change).
-6. **Commit, push and merge only when the maintainer asks.**
+6. **Commit, push and merge only when the maintainer asks.** Running `/impl-pr` asks it to
+   commit, push and open its PR; merging stays with the maintainer.
 7. **Never post review findings or other generated text as PR comments.** Reviews run
    locally and their findings are fixed on the branch. A finding deliberately left unfixed,
    and a browser check done by hand, are recorded in the PR description's *Notes*.
 
 **The initial implementation** is planned by `/impl-plan`, one plan per phase in `.plans/`.
 Each PR of a phase is built by `/impl-pr <branch>` in a new session, which follows the
-steps above: it stops before committing, and after the plan only when the plan has a spec
-edit, a public name the spec doesn't list, a proposed split, or a change to merged code.
+steps above: it stops after the plan only when the plan has a spec edit, a public name the
+spec doesn't list, a proposed split, or a change to what merged code does, and otherwise
+ends with the PR open and its CI run, for the maintainer to merge.
 It also keeps the phase's issue current: it posts the issue when the phase's first PR
 starts, and ticks the PRs merged since.
 
