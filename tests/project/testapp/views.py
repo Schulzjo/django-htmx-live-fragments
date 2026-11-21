@@ -6,10 +6,24 @@ from django.views.decorators.http import require_POST
 
 from tests.project.testapp import services
 from tests.project.testapp.models import Note
+from tests.project.testapp.models import Room
+from tests.project.testapp.models import rooms_for
 
 
 def harness(request: HttpRequest) -> HttpResponse:
     return render(request, "testapp/harness.html")
+
+
+def room_page(request: HttpRequest, pk: int) -> HttpResponse:
+    """A room's page, seeding its fragment from the user's rooms: the recommended query."""
+    room = get_object_or_404(rooms_for(request.user), pk=pk)
+    return render(request, "testapp/room_page.html", {"room": room})
+
+
+def room_page_unscoped(request: HttpRequest, pk: int) -> HttpResponse:
+    """The same page seeded from every room: the mistake security.md's attack table names."""
+    room = get_object_or_404(Room, pk=pk)
+    return render(request, "testapp/room_page.html", {"room": room})
 
 
 @require_POST
