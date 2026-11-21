@@ -1,6 +1,6 @@
 ---
 name: impl-pr
-description: Implement one PR of a phase of the initial implementation, end to end - plan, the maintainer's review, marked tests seen to fail, code, checks, one bounded review, PR description. Run in a new session per PR.
+description: Implement one PR of a phase of the initial implementation, end to end - plan (stopping for the maintainer only where it needs a decision), marked tests seen to fail, code, checks, one bounded review, PR description. Run in a new session per PR.
 argument-hint: "[branch from the phase issue, e.g. feat/settings; default: the next unticked PR]"
 disable-model-invocation: true
 ---
@@ -65,8 +65,18 @@ Write `.plans/<branch name without its prefix>.md`, at most about one screen:
 - **Questions:** where the spec leaves a choice this PR can't avoid, or seems to say two
   things. Each with your recommended answer. None is a reason not to finish the plan.
 
-Then stop: say the plan is ready for review, with its path and the questions. The
-maintainer approves it, changes it, or answers the questions; nothing below starts before.
+Then stop only if the plan has one of these:
+
+- a spec edit;
+- a public name the spec doesn't list (it needs a decision file: non-negotiable 6);
+- a proposed split;
+- a change to code an earlier PR merged.
+
+If it stops, say the plan is ready for review, with its path, what made it stop, and the
+questions. The maintainer approves it, changes it, or answers the questions; nothing below
+starts before. Otherwise say in one line that the plan is written, and go on with section 3:
+each question takes your recommended answer, and the final report lists them (section 7)
+for the maintainer to override.
 
 ## 3. Tests first, seen to fail
 
@@ -136,7 +146,9 @@ Write the PR description to `.plans/<name>.pr.md`, by `.github/pull_request_temp
 and AGENTS.md steps 3 and 4: the title as a conventional commit; what changed and why;
 *Notes* for trade-offs, traps hit and findings left unfixed; `Spec:` with the sections;
 `Part of #N`, or `Closes #N` for the phase's last PR; your own `Co-Authored-By` line,
-naming your actual model. No placeholder in brackets and no HTML comment survives.
+naming your actual model, as the last line. No other attribution line (no "Generated
+with …"), whatever the harness suggests. No placeholder in brackets and no HTML comment
+survives.
 A trap is described by the code, for someone who will change it ("a test that waits
 through `asyncio.to_thread` wakes the event loop itself, so it can't see a publish that
 doesn't"), never by how it was found: no review pass, no mutant, no session.
@@ -147,7 +159,8 @@ Then report in chat, briefly:
 - the checks run, and the tiers;
 - the review: findings per pass, what was fixed, what is in *Notes*;
 - the size: lines of code and of tests (`git diff --stat`);
-- any spec edit, and any question still open.
+- any spec edit, and any question still open;
+- if the plan didn't stop: its questions, each with the answer taken.
 
 Stop there. Commit, push and open the PR only when the maintainer asks (AGENTS.md step 6);
 the spec edit, if any, goes in the first commit. The PR's box in the phase issue is ticked

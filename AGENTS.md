@@ -74,7 +74,9 @@ new, later-dated file that supersedes the old one.
    run when one does. Code that implements a spec section comes after its tests: the
    marked tests are written first and seen to fail.
 2. **The plan is reviewed, not kept.** Write the implementation plan to `.plans/<slug>.md`
-   (gitignored) and stop for the maintainer's review before writing code. It is never
+   (gitignored) and stop for the maintainer's review before writing code. For a PR of a
+   phase plan the maintainer already approved, `/impl-pr` stops only where the plan needs
+   a decision, and the plan is otherwise reviewed together with the diff. It is never
    committed or posted: when the work is done, whatever it taught — a trade-off, a rejected
    approach, a trap — goes into the PR description's *Notes*, or into a decision file if it
    is about the design.
@@ -97,7 +99,8 @@ new, later-dated file that supersedes the old one.
 
 **The initial implementation** is planned by `/impl-plan`, one plan per phase in `.plans/`.
 Each PR of a phase is built by `/impl-pr <branch>` in a new session, which follows the
-steps above: it stops after the plan for the maintainer's review and before committing.
+steps above: it stops before committing, and after the plan only when the plan has a spec
+edit, a public name the spec doesn't list, a proposed split, or a change to merged code.
 It also keeps the phase's issue current: it posts the issue when the phase's first PR
 starts, and ticks the PRs merged since.
 
