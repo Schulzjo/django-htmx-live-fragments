@@ -1,4 +1,10 @@
+import uuid
+
+from django.contrib.auth.base_user import AbstractBaseUser
+from django.contrib.auth.models import AnonymousUser
+from django.contrib.auth.models import User
 from django.db import models
+from django.db.models import QuerySet
 
 
 class Note(models.Model):
@@ -6,3 +12,19 @@ class Note(models.Model):
 
     def __str__(self) -> str:
         return self.title
+
+
+class Room(models.Model):
+    name = models.CharField(max_length=200)
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True)
+    members = models.ManyToManyField(User, related_name="rooms")
+
+    def __str__(self) -> str:
+        return self.name
+
+
+def rooms_for(user: AbstractBaseUser | AnonymousUser) -> QuerySet[Room]:
+    """The rooms `user` may see: the scoped query a keyed fragment looks its key up in."""
+    if not user.is_authenticated:
+        return Room.objects.none()
+    return Room.objects.filter(members__pk=user.pk)
