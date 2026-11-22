@@ -8,10 +8,13 @@ from __future__ import annotations
 
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from typing import Any
 
 from django.contrib.auth.decorators import login_not_required
 from django.core.exceptions import ImproperlyConfigured
 from django.core.handlers.asgi import ASGIRequest
+from django.db import connections
+from django.db import transaction
 from django.http import HttpResponse
 from django.http import HttpResponseBadRequest
 from django.views.decorators.cache import never_cache
@@ -22,6 +25,8 @@ from django_live_fragments.fragments import key_is_well_formed
 from django_live_fragments.rendering import render_fragment
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from django.http import HttpRequest
     from django.http import StreamingHttpResponse
 
@@ -49,6 +54,15 @@ def _marked(response: HttpResponse) -> HttpResponse:
     return response
 
 
+def _non_atomic_requests_for_every_database[View: Callable[..., Any]](view: View) -> View:
+    # Django refuses to wrap an async view in a transaction: under ATOMIC_REQUESTS, every stream would be a 500.
+    for alias in connections:
+        view = transaction.non_atomic_requests(using=alias)(view)
+    return view
+
+
+@login_not_required
+@_non_atomic_requests_for_every_database
 async def stream_view(request: HttpRequest) -> StreamingHttpResponse | HttpResponseBadRequest:
     """The page's one stream: `?f=` names its refs, `since` where its catch-up starts."""
     if not isinstance(request, ASGIRequest):

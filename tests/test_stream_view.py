@@ -264,9 +264,11 @@ def count_sync_calls(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 @pytest.mark.asyncio
 async def test_refs_are_resolved_in_one_sync_call_off_the_loop(count_sync_calls: list[int]) -> None:
     reader = await connect("f=stream.probe&f=stream.probe:k1&since=1")
+    # Counted before the body starts, whose first step is a sync call of its own.
+    before_the_body = list(count_sync_calls)
     await reader.close()
 
-    assert count_sync_calls == [1]
+    assert before_the_body == [1]
     assert sorted(((method, key) for method, key, _, _ in probed), key=lambda seen: (seen[0], seen[1] or "")) == [
         ("__init__", None),
         ("__init__", "k1"),
