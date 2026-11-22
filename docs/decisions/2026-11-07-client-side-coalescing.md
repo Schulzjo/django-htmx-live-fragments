@@ -46,8 +46,9 @@ needs no background task per connection.
 
 - Socket traffic isn't reduced: a hot topic sends many frames. Draining the queue and
   dropping duplicate refs in the stream is the candidate if that shows up.
-- Completion has to be observed on the element itself, because events from a detached
-  element don't bubble to `document`.
+- Completion has to be observed on the element itself: a nested fragment whose container
+  swapped while its request was in flight gets `htmx:afterRequest` only on its detached
+  element, from which nothing bubbles to `document`.
 - The pending refresh must start on the element the in-flight one swapped in, so the swap
   must be done when `htmx:afterRequest` fires. The wrapper pins `transition:false swap:0s`:
   with an app's view transitions or swap delay, htmx swaps after that event, the pending

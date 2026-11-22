@@ -242,8 +242,11 @@ Each of these shipped green once and was found some other way.
 - **htmx's `queue:last` and `throttle:` lose the trailing refresh.** The queued request
   belongs to the element the `outerHTML` swap detaches; `throttle:` is leading-edge only.
   The client never relies on htmx's queue.
-- **Events from a detached element don't bubble to `document`.** Observe a refresh's
-  completion with a listener on the element itself.
+- **A request whose element is detached before its response arrives reports only to that
+  element.** htmx fires `htmx:afterRequest` again on an attached ancestor only when the
+  response's own swap detached the element, so a listener on `document` works for a plain
+  refresh and hangs for a nested fragment whose container swapped meanwhile. Observe
+  completion on the element itself, and test it with the nested case.
 - **EventSource reports navigating away exactly like a refused stream**, and before
   `pagehide`. Anything done on `CLOSED` is deferred into a timer that dies with the page.
 - **One stream per page, never per fragment.** Per-fragment streams use up the browser's

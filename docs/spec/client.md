@@ -16,8 +16,11 @@ refreshes too. The client adds routing and one coalescing rule.
   client never triggers a ref whose refresh is in flight**, and never uses htmx's queue.
   An `lf:refresh` the app triggers by hand doesn't reach htmx either: the client takes it
   over and runs it as its own refresh ([refreshing](#refreshing), "by hand").
-- **Events from a detached element never reach a listener on `document`**, and an
-  `outerHTML` swap detaches the source element. So completion is observed with a one-time
+- **An element detached before its response arrives gets `htmx:afterRequest` only on
+  itself.** A swap that detaches it later is followed by a second `htmx:afterRequest` on
+  an ancestor still on the page ([the htmx event order](#the-htmx-event-order-this-relies-on)),
+  but a nested fragment whose container was swapped while its request was in flight has
+  none, so its result never reaches `document`. So completion is observed with a one-time
   listener **on the element itself**, attached before triggering; a detached element still
   delivers events to its own listeners.
 
