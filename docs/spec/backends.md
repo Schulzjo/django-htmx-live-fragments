@@ -35,7 +35,12 @@ any process (web, worker, cron)           web worker process (uvicorn), 1 of W
   and a handover needs one more for a moment. Where HTTP/1.1 can't be avoided (uvicorn
   alone, in development), keep to four tabs. Then file descriptors per worker (`ulimit -n`), threads
   per worker (one per open stream: `ulimit -u`, a container's `pids` limit), memory per
-  stream (tens of KB, its thread included), and above all the **refresh load**, which sizes a deployment more
+  stream (tens of KB, its thread included), the distinct topics per worker (a listener's
+  connect takes 12–16 µs a topic, nearly all of it in the client library: 1,000,000 topics
+  take 12–16 s, while a new stream on that worker gets a 503 after `CONNECT_TIMEOUT`; and
+  when its subscription connection ends, the bus serves no one for about 1 µs a topic,
+  publishes from every process included, which reaches `PUBLISH_TIMEOUT` at about
+  2,000,000), and above all the **refresh load**, which sizes a deployment more
   than the number of connections does:
 
   > refresh load ≈ writes per second to a topic × viewers of that topic × fragments on
@@ -98,13 +103,19 @@ what lets one listener per process serve thousands of streams.
   connect, after the bus is**. It logs the loss once and the
   reconnect once ([settings.md](settings.md#logging));
 - **connects**, the first time and every time again, in this order: subscribes every
-  topic it serves and waits for the bus to confirm each; checks the bus's marker and
+  topic it serves, in `SUBSCRIBE` commands of at most `SUBSCRIBE_BATCH` topics
+  ([settings.md](settings.md#module-constants)), each sent once the bus has confirmed
+  every topic of the one before; checks the bus's marker and
   records a gap if it is absent ([stream.md](stream.md#stream-lifecycle)), and after a
   reconnect records the last bus gap anyway; sends a `PING` at once and waits for its
   reply, which starts the confirmed time on this connection
   ([wire-format.md](wire-format.md#time)). Only then does any `subscribe` return, so the
   confirmed time always exists and never predates the connection, and
-  after a reconnect does every connection get `refresh-all`;
+  after a reconnect does every connection get `refresh-all`. The bus queues all of one
+  command's confirmations at once and closes the connection when they pass its
+  `client-output-buffer-limit pubsub` (32 MB by default, about 480,000 topics), before
+  sending the first; one `SUBSCRIBE` of every topic would fail every reconnect of such a
+  listener the same way;
 - **stops** only when its task is cancelled (its event loop closing, at shutdown or at the
   end of a test). It then puts `CLOSED` in every subscription's queue. The next
   `subscribe` starts a new listener, as does a `subscribe` on another event loop than the
@@ -122,7 +133,7 @@ worker never reaches streams on another. No check can count worker processes, so
 check warns whenever `MemoryBackend` is configured
 ([settings.md](settings.md#system-checks)).
 
-**Why:** [one pub/sub backend](../decisions/2026-11-07-one-pubsub-backend.md)
+**Why:** [one pub/sub backend](../decisions/2026-11-07-one-pubsub-backend.md), [the listener subscribes in batches](../decisions/2026-11-22-the-listener-subscribes-in-batches.md)
 
 ## What the bus and the database must provide
 
@@ -179,9 +190,11 @@ listener must see every drop of it as an error, and sets both after parsing
 - `redis-py` built with its constructor (`Redis(host=…)`) retries by default: on a dropped
   subscription connection it reconnects and resubscribes by itself, so no gap is recorded,
   no `refresh-all` is sent, and the publishes made in between are lost.
-- Even with no retries, `redis-py` reconnects a `PubSub` once more before it raises, so
-  the listener closes the `PubSub` that raised before it reconnects; otherwise each drop
-  leaves one more subscription connection open.
+- Even with no retries, `redis-py` reconnects a `PubSub` once more before it raises, and
+  a `PubSub` that reconnects, in either library, resubscribes every channel it knows in
+  one `SUBSCRIBE`. So the listener closes the `PubSub` that raised and connects on a new
+  one; otherwise each drop leaves one more subscription connection open, and from about
+  480,000 topics the bus closes it at once, its one `SUBSCRIBE` being over the limit.
 - Both libraries' `from_url` let an option in the URL's query string win over a keyword
   argument, so `?socket_timeout=5` in `BACKEND_URL` would bring the timeout back.
 
@@ -199,11 +212,11 @@ connection instead of reconnecting.
 - A connect's subscribe and its reads (the last-published times and the last bus gap)
   share `CONNECT_TIMEOUT` ([stream.md](stream.md#the-stream-view)).
 - Each step of the listener's connect (opening the subscription connection, the
-  confirmations of its `SUBSCRIBE`, the check of the marker, the write of the last bus gap,
-  the reply to its first `PING`) fails after `PUBLISH_TIMEOUT` and counts as a failed
-  connect, and the listener tries again. The confirmations fail when none has arrived for
-  `PUBLISH_TIMEOUT`: their number grows with the topics, and a bus that keeps confirming
-  is answering. With no socket timeout, a step on a path that
+  confirmations of its `SUBSCRIBE` commands, the check of the marker, the write of the last
+  bus gap, the reply to its first `PING`) fails after `PUBLISH_TIMEOUT` and counts as a
+  failed connect, and the listener tries again. The confirmations fail when none has
+  arrived for `PUBLISH_TIMEOUT`, across all the batches, each batch's send included: their
+  number grows with the topics, and a bus that keeps confirming is answering. With no socket timeout, a step on a path that
   drops traffic would otherwise wait forever, also after the path recovers. Since no
   `subscribe` returns before the marker has been checked, a connect that reads the gap
   reads it after it was written.
@@ -214,4 +227,4 @@ block it forever, and the libraries' `health_check_interval` sends a `PING` with
 deadline for the reply. So the listener sends `PING` every `LIVENESS_INTERVAL` and
 reconnects when no reply arrives within it.
 
-**Why:** [one pub/sub backend](../decisions/2026-11-07-one-pubsub-backend.md)
+**Why:** [one pub/sub backend](../decisions/2026-11-07-one-pubsub-backend.md), [the listener subscribes in batches](../decisions/2026-11-22-the-listener-subscribes-in-batches.md)

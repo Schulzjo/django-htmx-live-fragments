@@ -32,6 +32,7 @@ uses their names.
 | `QUEUE_SIZE` | 1,000 | the topics a subscription's queue holds ([backends.md](backends.md#interface)) |
 | `LIVENESS_INTERVAL` | 10 s | how often the listener sends `PING`, and how long it waits for the reply ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)) |
 | `RECONNECT_BACKOFF` | 0.5 s, doubling to 5 s | the bound of the listener's random reconnect delay ([backends.md](backends.md#the-two-backends)) |
+| `SUBSCRIBE_BATCH` | 10,000 | the topics one `SUBSCRIBE` of the listener's connect sends ([backends.md](backends.md#the-two-backends)) |
 
 ## System checks
 
