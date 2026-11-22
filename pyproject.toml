@@ -47,6 +47,7 @@ test = [
   "pytest>=9.2",
   "pytest-asyncio>=1.4.1",
   "pytest-django>=4.14",
+  "pytest-timeout>=2.4",
   "redis>=8.1",
   "valkey>=6.2",
 ]
@@ -168,6 +169,8 @@ ini_options.filterwarnings = [
 ]
 ini_options.asyncio_default_fixture_loop_scope = "function"
 ini_options.asyncio_mode = "strict"
+# Per test; one that waits on purpose sets its own `@pytest.mark.timeout(n)` (tests/timeouts.py).
+ini_options.timeout = 30
 
 # ==== mutmut ====
 [tool.mutmut]
