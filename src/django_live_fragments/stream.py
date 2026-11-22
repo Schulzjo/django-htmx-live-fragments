@@ -7,12 +7,16 @@ milliseconds.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import inspect
 import json
 import random
 import re
+import weakref
 from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
+from django.db import connections
 from django.http import StreamingHttpResponse
 
 from django_live_fragments import conf
@@ -22,7 +26,7 @@ from django_live_fragments.fragments import fragment_class
 from django_live_fragments.fragments import key_is_well_formed
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator
 
     from django.http import HttpRequest
 
@@ -33,6 +37,8 @@ if TYPE_CHECKING:
 SINCE_FORMAT = re.compile(r"[0-9]{1,15}")
 # EventSource's reconnect delay, randomised so that a worker's streams don't all return at once.
 RETRY_MS = (1_000, 10_000)
+# The closes scheduled for subscriptions whose body never started, kept until they finish.
+_closing: set[asyncio.Task[None]] = set()
 
 
 def parse_since(value: str | None) -> int | None:
@@ -50,10 +56,12 @@ async def connect(request: HttpRequest, refs: list[str], since: int | None) -> S
     backend = get_backend()
     subscription = await backend.subscribe(list(refs_by_topic))
     # Nothing awaits from here to the body's `try`, so nothing can end the connect between them.
-    response = StreamingHttpResponse(
-        _frames(subscription, backend, refs_by_topic, since, heartbeat),
-        content_type="text/event-stream",
-    )
+    body = _frames(subscription, backend, refs_by_topic, since, heartbeat)
+    response = StreamingHttpResponse(body, content_type="text/event-stream")
+    # A client that leaves while middleware's response phase runs, or middleware that raises
+    # there, makes Django drop the response without starting the body or closing it.
+    dropped = weakref.finalize(response, _close_if_unstarted, body, subscription, asyncio.get_running_loop())
+    dropped.atexit = False
     response["Cache-Control"] = "no-cache"
     response["X-Accel-Buffering"] = "no"
     # GZipMiddleware compresses a streaming response that names no encoding, and on Django
@@ -62,8 +70,35 @@ async def connect(request: HttpRequest, refs: list[str], since: int | None) -> S
     return response
 
 
+def _close_if_unstarted(
+    body: AsyncGenerator[bytes], subscription: Subscription, loop: asyncio.AbstractEventLoop
+) -> None:
+    """Close the subscription of a response dropped before its body started; a started body closes its own."""
+    if inspect.getasyncgenstate(body) != inspect.AGEN_CREATED:
+        return
+
+    def close() -> None:
+        task = loop.create_task(subscription.close())
+        _closing.add(task)
+        task.add_done_callback(_closing.discard)
+
+    # The last reference may go in a middleware's thread; a closed loop has nothing left to close.
+    with contextlib.suppress(RuntimeError):
+        loop.call_soon_threadsafe(close)
+
+
 def _refs_by_topic(request: HttpRequest, refs: list[str]) -> dict[str, list[str]]:
-    """Each topic of the refs the request may see, and those refs, in the order sent."""
+    """Each topic of the refs the request may see, and those refs, in the order sent.
+
+    Closes the database connections it opened: an open stream holds none.
+    """
+    try:
+        return _resolve(request, refs)
+    finally:
+        connections.close_all()
+
+
+def _resolve(request: HttpRequest, refs: list[str]) -> dict[str, list[str]]:
     refs_by_topic: dict[str, list[str]] = {}
     for ref in dict.fromkeys(refs):
         fragment = _build(request, ref)
@@ -97,8 +132,11 @@ async def _frames(
     refs_by_topic: dict[str, list[str]],
     since: int | None,
     heartbeat: float,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes]:
     try:
+        # Middleware's response phase ran since the view closed its connections, and may have
+        # opened one (a session save), which Django would keep until the stream ends.
+        await sync_to_async(connections.close_all)()
         # A spread of reconnects, not a secret.
         retry = random.randint(*RETRY_MS)  # noqa: S311
         yield _frame("heartbeat", 0 if since is None else since, retry=retry)
