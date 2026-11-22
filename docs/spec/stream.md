@@ -134,8 +134,8 @@ refreshes only the refs whose topics were published after `since` minus
   `--timeout-graceful-shutdown`, 5 s say), or a stopping worker waits for streams that
   never end until it is killed.
 - **Catch-up is impossible**, and the stream sends `refresh-all`, when the bus listener
-  reconnected (for the streams it serves); when `since` is missing or malformed, is older
-  than `LAST_PUBLISHED_TTL`, or, less `CATCH_UP_MARGIN`, is earlier than the last bus gap
+  reconnected (for the streams it serves); when `since` is missing or malformed, or, less
+  `CATCH_UP_MARGIN`, is older than `LAST_PUBLISHED_TTL` or earlier than the last bus gap
   ([wire-format.md](wire-format.md#time)); or when a queue overflowed. This is the whole
   list.
 

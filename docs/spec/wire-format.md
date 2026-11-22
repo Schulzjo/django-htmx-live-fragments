@@ -107,10 +107,12 @@ All times are server clocks, in milliseconds. The publisher's and the web worker
 may differ, so catch-up looks back an extra `CATCH_UP_MARGIN`
 ([settings.md](settings.md#module-constants)). A publish is stamped by its publisher before it is sent, and the send may take
 up to `PUBLISH_TIMEOUT`, so the margin is that plus 3 s for the clocks: hosts must
-agree within 3 s, which NTP keeps with room to spare. Both comparisons subtract it from `since`: a topic is caught
+agree within 3 s, which NTP keeps with room to spare. All three comparisons subtract it from `since`: a topic is caught
 up when its last-published time is later than `since − CATCH_UP_MARGIN`, and the connect
-gets `refresh-all` when the last bus gap is. An extra refresh is harmless; a missed one is
-not.
+gets `refresh-all` when the last bus gap is, or when `since − CATCH_UP_MARGIN` is older
+than `LAST_PUBLISHED_TTL`: a time stamped in the margin expires `LAST_PUBLISHED_TTL` after
+its stamp, before one stamped at `since` would. An extra refresh is harmless; a missed one
+is not.
 
 `LAST_PUBLISHED_TTL` bounds how far back catch-up reaches
 ([stream.md](stream.md#stream-lifecycle), "catch-up is impossible").
