@@ -101,6 +101,7 @@ When the maintainer accepts the note, in this session:
   *How a change is made*, on a `docs/` branch from `initial-implementation`, with its
   decision file;
 - `git worktree remove .plans/worktrees/<slug>`; the branch stays, unmerged;
-- once every spike's box is ticked, close the issue (`gh issue close N`).
+- once every spike's box is ticked, close the issue (`gh issue close N`);
+- end with the **Next for you** block of `.claude/next-steps.md`.
 
 `/impl-plan` reads the notes when it revises the phases that build on them.

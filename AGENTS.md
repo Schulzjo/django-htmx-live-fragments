@@ -106,11 +106,12 @@ steps above: it stops after the plan only when the plan has a spec edit the phas
 doesn't name, a public name the spec doesn't list, a proposed split, a change to what
 merged code does, a change to a non-negotiable or an import it doesn't allow, or a test of
 a non-negotiable that allows more than the non-negotiable names, and otherwise ends with the PR
-open and its CI run, for the maintainer to merge. A phase-0 spike is run by
-`/spike <branch>` in a new session, in a worktree of its own, and ends with a note for
-the maintainer's review.
-It also keeps the phase's issue current: it posts the issue when the phase's first PR
-starts, and ticks the PRs merged since.
+open and its CI run, for the maintainer to merge. It also keeps the phase's issue
+current: it posts the issue when the phase's first PR starts, and ticks the PRs merged
+since. A phase-0 spike is run by `/spike <branch>` in a new session, in a worktree of its
+own, and ends with a note for the maintainer's review. Every skill ends with what the
+maintainer does next, by [`.claude/next-steps.md`](.claude/next-steps.md); `/next` says
+it at any time.
 
 **Reviewing the spec as a whole** follows the cycle in [`.claude/spec-review.md`](.claude/spec-review.md):
 three phases in a fixed order (`/spec-review-correctness`, `/spec-review-buildable`,

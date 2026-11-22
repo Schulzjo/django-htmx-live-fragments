@@ -75,7 +75,8 @@ reason. Check the file against `.plans/spec-report.json` with `.plans/check_cove
 The phase files, the coverage file, and a short summary in chat: each phase with its
 number of PRs, what moved against the phase files as they were (and why), the coverage check's
 result. Then ask the questions with the `AskUserQuestion` tool (at most four per call;
-the rest by number in chat), and stop for the maintainer's review.
+the rest by number in chat), and stop for the maintainer's review. Once the maintainer
+approves, end with the **Next for you** block of `.claude/next-steps.md`.
 
 Never post a new issue: `/impl-pr` posts a phase's issue when the phase's first PR starts
 and the phase before it is closed. A phase whose file says `Revise before posting` loses

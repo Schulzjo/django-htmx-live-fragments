@@ -207,6 +207,9 @@ Then report in chat, briefly:
 - if the plan didn't stop: its questions, each as "<the question>? Taken: <answer>", so the
   maintainer can override one in a line.
 
+End the report with the **Next for you** block of `.claude/next-steps.md`, built from the
+repository's state after this PR opened.
+
 Stop there: the maintainer reviews the PR and merges it, or asks for changes in this
 session. The PR's box in the phase issue is ticked by the next `/impl-pr` once the PR is
 merged (step 1).

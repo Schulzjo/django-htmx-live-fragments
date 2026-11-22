@@ -382,3 +382,5 @@ Minors and nits never keep a phase going: they are fixed along the way or deferr
 6. The next step, from the *Verdicts* table: answer the support questions first, then
    tick a decision box under each new finding they don't settle in `.reviews/round-NN.md`,
    then run `/spec-fix`.
+7. The **Next for you** block of `.claude/next-steps.md`, with the next step of item 6
+   first. `/spec-fix` and `/spec-verify-fix` end their reports with it too.
