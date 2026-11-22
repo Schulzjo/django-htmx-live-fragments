@@ -177,12 +177,15 @@ source_paths = [ "src/" ]
 also_copy = [ "docs/" ]
 # Under the default "fork", mutants on macOS time out though their tests fail in a second.
 process_isolation = "forkserver"
-# The mutated copy imports mutmut, which this scan of the package's imports rightly refuses.
+# The mutated copy imports mutmut, which the scan of the package's imports rightly refuses,
+# and renames each function it mutates, so the scan of client-data reads finds them unknown.
 pytest_add_cli_args = [
   "--deselect=tests/test_boundaries.py::test_the_package_imports_only_django_and_the_standard_library",
+  "--deselect=tests/test_boundaries.py::test_client_data_is_read_only_in_the_views",
 ]
 only_mutate = [
   "src/django_live_fragments/fragments.py",
   "src/django_live_fragments/publishing.py",
+  "src/django_live_fragments/stream.py",
   "src/django_live_fragments/views.py",
 ]
