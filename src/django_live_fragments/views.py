@@ -1,6 +1,7 @@
-"""The refresh view: one of the two places that read client-supplied data.
+"""The refresh view and the stream view: the two places that read client-supplied data.
 
-See docs/spec/fragments.md#the-refresh-view and docs/spec/security.md#trust-model.
+See docs/spec/fragments.md#the-refresh-view, docs/spec/stream.md#the-stream-view and
+docs/spec/security.md#trust-model.
 """
 
 from __future__ import annotations
@@ -9,15 +10,20 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from django.contrib.auth.decorators import login_not_required
+from django.core.exceptions import ImproperlyConfigured
+from django.core.handlers.asgi import ASGIRequest
 from django.http import HttpResponse
+from django.http import HttpResponseBadRequest
 from django.views.decorators.cache import never_cache
 
+from django_live_fragments import stream
 from django_live_fragments.fragments import fragment_class
 from django_live_fragments.fragments import key_is_well_formed
 from django_live_fragments.rendering import render_fragment
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
+    from django.http import StreamingHttpResponse
 
 
 @login_not_required
@@ -41,3 +47,21 @@ def _marked(response: HttpResponse) -> HttpResponse:
     # The client acts on a status only with this header: decision a-response-counts-only-from-the-refresh-view.
     response["LF-Response"] = "1"
     return response
+
+
+async def stream_view(request: HttpRequest) -> StreamingHttpResponse | HttpResponseBadRequest:
+    """The page's one stream: `?f=` names its refs, `since` where its catch-up starts."""
+    if not isinstance(request, ASGIRequest):
+        # A WSGI server consumes the stream to its end before it sends a byte.
+        msg = (
+            "The stream view needs an ASGI server, such as uvicorn: under WSGI a stream sends "
+            "nothing until it ends, so no fragment would ever refresh."
+        )
+        raise ImproperlyConfigured(msg)
+    refs = request.GET.getlist("f")
+    if not refs:
+        return HttpResponseBadRequest()
+    # EventSource's retries repeat the URL and add the header, so the header is newer.
+    last_event_id = request.headers.get("Last-Event-ID")
+    since = request.GET.get("since") if last_event_id is None else last_event_id
+    return await stream.connect(request, refs, stream.parse_since(since))

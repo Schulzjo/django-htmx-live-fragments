@@ -128,10 +128,11 @@ on in `.reviews/assumptions.md`; both stay local.
 Each rule exists because breaking it produces a failure that tests, as normally written,
 don't catch.
 
-1. **The package imports Django, the standard library and itself. Nothing else.** The
-   optional client libraries (`valkey`, `redis`) are imported in `backends/pubsub.py` and
-   nowhere else. The package never imports `tests` or an example app.
-   `tests/test_boundaries.py` enforces it.
+1. **The package imports Django, the standard library and itself. Nothing else.** Django's
+   own dependency `asgiref` counts as Django: it is where `sync_to_async` lives, and Django
+   pins its version. The optional client libraries (`valkey`, `redis`) are imported in
+   `backends/pubsub.py` and nowhere else. The package never imports `tests` or an example
+   app. `tests/test_boundaries.py` enforces it.
 2. **Client-supplied data is read in exactly two places**, the stream view and the refresh
    view, and every value is validated or handed to `allowed()`
    ([`security.md`](docs/spec/security.md#trust-model) lists the values). The browser

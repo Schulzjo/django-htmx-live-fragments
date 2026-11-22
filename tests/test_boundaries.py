@@ -1,6 +1,7 @@
 """The package imports Django, the standard library and itself — nothing else.
 
-Every dependency is one more thing each user must install and keep compatible. When a
+Every dependency is one more thing each user must install and keep compatible. `asgiref`
+counts as Django: Django depends on it, pins it, and documents `sync_to_async` there. When a
 backend gains an optional client library (valkey, redis), it is allowed here for that one
 module and no other.
 
@@ -18,7 +19,7 @@ import pytest
 import django_live_fragments
 
 PACKAGE_ROOT = Path(django_live_fragments.__file__).parent
-ALLOWED_TOP_LEVEL = {"django", "django_live_fragments", *sys.stdlib_module_names}
+ALLOWED_TOP_LEVEL = {"django", "asgiref", "django_live_fragments", *sys.stdlib_module_names}
 
 
 def _absolute_imports(path: Path) -> Iterator[tuple[int, str]]:
@@ -122,7 +123,8 @@ def test_render_fragment_is_the_only_render_path() -> None:
 
 
 # Where a request holds what the client sent, or what is derived from it. The refresh view
-# reads none of them: `name` and `key` reach it as arguments, from the path.
+# reads none of them: `name` and `key` reach it as arguments, from the path. The stream view
+# reads `f` and `since` from the query and `Last-Event-ID` from the headers.
 # `rendering.py` reaches `META` or the scope only in `_store`, for its own stamp.
 CLIENT_DATA = {
     "GET",
@@ -155,7 +157,10 @@ CLIENT_DATA = {
     "accepted_types",
     "upload_handlers",
 }
-CLIENT_DATA_READERS: dict[tuple[str, str], set[str]] = {("rendering.py", "_store"): {"META", "scope"}}
+CLIENT_DATA_READERS: dict[tuple[str, str], set[str]] = {
+    ("rendering.py", "_store"): {"META", "scope"},
+    ("views.py", "stream_view"): {"GET", "headers"},
+}
 
 
 def _enclosing(functions: list[ast.FunctionDef | ast.AsyncFunctionDef], node: ast.AST) -> str:

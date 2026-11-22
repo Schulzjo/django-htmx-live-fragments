@@ -62,3 +62,36 @@ class NotMemoryBackend(Backend):
 
     def confirmed_time(self) -> int:
         raise NotImplementedError
+
+
+class TrackingBackend(MemoryBackend):
+    """A `MemoryBackend` that keeps each subscription it made and counts their `close()` calls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.subscriptions: list[Subscription] = []
+        self.closes: dict[int, int] = {}
+
+    async def subscribe(self, topics: list[str]) -> Subscription:
+        subscription = await super().subscribe(topics)
+        self.subscriptions.append(subscription)
+        self.closes[id(subscription)] = 0
+        close = subscription.close
+
+        async def counted_close() -> None:
+            self.closes[id(subscription)] += 1
+            await close()
+
+        subscription.close = counted_close  # type: ignore[method-assign]
+        return subscription
+
+    def closed(self, subscription: Subscription) -> bool:
+        return self.closes[id(subscription)] > 0
+
+
+class FailingClockBackend(TrackingBackend):
+    """A `TrackingBackend` whose `confirmed_time()` raises, as a broken backend might."""
+
+    def confirmed_time(self) -> int:
+        msg = "the clock is broken"
+        raise BusError(msg)
