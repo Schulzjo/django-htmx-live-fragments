@@ -31,11 +31,14 @@ from tests.backends import BusError
 from tests.backends import TrackingBackend
 from tests.sse import AsgiConnection
 from tests.sse import StreamReader
+from tests.sse import now_ms
 from tests.sse import parse_frame
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Iterator
+
+    from tests.sse import Frame
 
 
 VIEW = "stream.md#the-stream-view"
@@ -146,6 +149,24 @@ async def connect(query: str, **headers: str) -> StreamReader:
     return StreamReader(response)
 
 
+async def read_to_the_end(reader: StreamReader, most: int = 5) -> None:
+    """Read frames until the stream ends; `AssertionError` if `most` frames come first."""
+    for _ in range(most):
+        await reader.frame(within=1)
+    msg = f"the stream sent {most} frames and didn't end"
+    raise AssertionError(msg)
+
+
+async def next_live_frame(reader: StreamReader) -> asyncio.Future[Frame]:
+    """The next frame, read once the body is past its catch-up and waits on the queue.
+
+    A topic published before that joins the catch-up frame instead of a live one.
+    """
+    pending = asyncio.ensure_future(reader.frame())
+    await asyncio.sleep(0.05)
+    return pending
+
+
 def refs_of(data: str | None) -> list[str]:
     assert data is not None
     refs = json.loads(data)
@@ -161,14 +182,14 @@ def refs_of(data: str | None) -> list[str]:
 def test_wsgi_raises_naming_the_requirement() -> None:
     # Django's sync test client goes through its WSGI handler.
     with pytest.raises(ImproperlyConfigured, match=r"^The stream view needs an ASGI server"):
-        Client().get(f"{URL}?f=stream.alpha&since=1")
+        Client().get(f"{URL}?f=stream.alpha&since={now_ms()}")
 
 
 @pytest.mark.spec(VIEW)
 @pytest.mark.required("gzip")
 @pytest.mark.asyncio
 async def test_gzip_leaves_the_stream_alone() -> None:
-    connection = AsgiConnection(f"{URL}?f=stream.alpha&since=5", headers=[(b"accept-encoding", b"gzip")])
+    connection = AsgiConnection(f"{URL}?f=stream.alpha&since={now_ms()}", headers=[(b"accept-encoding", b"gzip")])
     with override_settings(MIDDLEWARE=["django.middleware.gzip.GZipMiddleware", *settings.MIDDLEWARE]):
         connection.start()
     try:
@@ -190,7 +211,7 @@ async def test_gzip_leaves_the_stream_alone() -> None:
 @pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
 async def test_no_f_answers_400() -> None:
-    response = await AsyncClient().get(f"{URL}?since=1")
+    response = await AsyncClient().get(f"{URL}?since={now_ms()}")
 
     assert response.status_code == HTTPStatus.BAD_REQUEST
 
@@ -198,7 +219,7 @@ async def test_no_f_answers_400() -> None:
 @pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
 async def test_an_empty_ref_is_a_stream_not_a_400() -> None:
-    reader = await connect("f=&since=1")
+    reader = await connect(f"f=&since={now_ms()}")
     try:
         first = await reader.frame()
     finally:
@@ -210,7 +231,7 @@ async def test_an_empty_ref_is_a_stream_not_a_400() -> None:
 @pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
 async def test_response_headers() -> None:
-    reader = await connect("f=stream.alpha&since=1")
+    reader = await connect(f"f=stream.alpha&since={now_ms()}")
     await reader.close()
     headers = reader.response.headers
 
@@ -223,7 +244,7 @@ async def test_response_headers() -> None:
 @pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
 async def test_subscribed_before_the_first_byte(backend: TrackingBackend) -> None:
-    reader = await connect("f=stream.alpha&since=1")
+    reader = await connect(f"f=stream.alpha&since={now_ms()}")
     # The response is in hand and no byte of its body has been read.
     subscribed = list(backend.subscriptions)
     backend.publish(TOPIC_X)
@@ -263,7 +284,7 @@ def count_sync_calls(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 @pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
 async def test_refs_are_resolved_in_one_sync_call_off_the_loop(count_sync_calls: list[int]) -> None:
-    reader = await connect("f=stream.probe&f=stream.probe:k1&since=1")
+    reader = await connect(f"f=stream.probe&f=stream.probe:k1&since={now_ms()}")
     # Counted before the body starts, whose first step is a sync call of its own.
     before_the_body = list(count_sync_calls)
     await reader.close()
@@ -295,7 +316,7 @@ async def test_fragments_are_built_with_the_connects_request(backend: TrackingBa
         "refresh_on": lambda _: [TOPIC_X],
     }
     type("StreamAnonymous", (LiveFragment,), attributes)
-    reader = await connect("f=stream.anonymous&f=stream.anonymous:k&since=1")
+    reader = await connect(f"f=stream.anonymous&f=stream.anonymous:k&since={now_ms()}")
     backend.publish(TOPIC_X)
     try:
         await reader.frame()
@@ -323,12 +344,14 @@ async def test_fragments_are_built_with_the_connects_request(backend: TrackingBa
 @pytest.mark.asyncio
 async def test_skipped_refs_are_not_subscribed(skipped: str, backend: TrackingBackend) -> None:
     # The watcher shares every topic the skipped ref would subscribe.
-    reader = await connect(f"f={skipped}&f=stream.watcher&since=1")
-    backend.publish(TOPIC_X)
-    backend.publish(TOPIC_Y)
+    reader = await connect(f"f={skipped}&f=stream.watcher&since={now_ms()}")
     try:
         await reader.frame()
-        frames = [await reader.frame(), await reader.frame()]
+        pending = await next_live_frame(reader)
+        backend.publish(TOPIC_X)
+        frames = [await pending]
+        backend.publish(TOPIC_Y)
+        frames.append(await reader.frame())
     finally:
         await reader.close()
 
@@ -338,7 +361,7 @@ async def test_skipped_refs_are_not_subscribed(skipped: str, backend: TrackingBa
 @pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
 async def test_a_ref_without_a_key_builds_with_key_none() -> None:
-    reader = await connect("f=stream.probe&since=1")
+    reader = await connect(f"f=stream.probe&since={now_ms()}")
     await reader.close()
 
     assert ("__init__", None) in [(method, key) for method, key, _, _ in probed]
@@ -348,7 +371,7 @@ async def test_a_ref_without_a_key_builds_with_key_none() -> None:
 @pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
 async def test_a_key_reaches_a_fragment_that_takes_none(backend: TrackingBackend) -> None:
-    reader = await connect("f=stream.alpha:k&since=1")
+    reader = await connect(f"f=stream.alpha:k&since={now_ms()}")
     backend.publish(TOPIC_X)
     try:
         await reader.frame()
@@ -362,7 +385,7 @@ async def test_a_key_reaches_a_fragment_that_takes_none(backend: TrackingBackend
 @pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
 async def test_closed_ends_the_stream(backend: TrackingBackend) -> None:
-    reader = await connect("f=stream.alpha&since=1")
+    reader = await connect(f"f=stream.alpha&since={now_ms()}")
     await reader.frame()
     (subscription,) = backend.subscriptions
     subscription.queue.put_nowait(CLOSED)
@@ -374,8 +397,28 @@ async def test_closed_ends_the_stream(backend: TrackingBackend) -> None:
 
 @pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
+async def test_closed_ends_a_stream_waiting_on_its_queue() -> None:
+    with live(HEARTBEAT_SECONDS=0.05):
+        backend = get_backend()
+        assert isinstance(backend, TrackingBackend)
+        reader = await connect(f"f=stream.alpha&since={now_ms()}")
+    try:
+        await reader.frame()
+        # A heartbeat: the body is past its catch-up and waits on the queue.
+        assert (await reader.frame(within=1)).event == "heartbeat"
+        (subscription,) = backend.subscriptions
+        subscription.queue.put_nowait(CLOSED)
+        with pytest.raises(EOFError):
+            await read_to_the_end(reader)
+    finally:
+        await reader.close()
+    assert backend.closed(subscription)
+
+
+@pytest.mark.spec(VIEW)
+@pytest.mark.asyncio
 async def test_the_subscription_is_closed_when_the_reader_leaves(backend: TrackingBackend) -> None:
-    reader = await connect("f=stream.alpha&since=1")
+    reader = await connect(f"f=stream.alpha&since={now_ms()}")
     await reader.frame()
     (subscription,) = backend.subscriptions
     open_before = not backend.closed(subscription)
@@ -389,7 +432,7 @@ async def test_the_subscription_is_closed_when_the_reader_leaves(backend: Tracki
 @pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
 async def test_the_subscription_is_closed_on_disconnect_through_the_asgi_handler(backend: TrackingBackend) -> None:
-    connection = AsgiConnection(f"{URL}?f=stream.alpha&since=1")
+    connection = AsgiConnection(f"{URL}?f=stream.alpha&since={now_ms()}")
     connection.start()
     await connection.message("http.response.body", 0)
     (subscription,) = backend.subscriptions
@@ -407,7 +450,7 @@ async def test_the_subscription_is_closed_when_the_body_raises() -> None:
     with override_settings(LIVE_FRAGMENTS={"BACKEND": "tests.backends.FailingClockBackend"}):
         backend = get_backend()
         assert isinstance(backend, TrackingBackend)
-        reader = await connect("f=stream.alpha&since=1")
+        reader = await connect(f"f=stream.alpha&since={now_ms()}")
         await reader.frame()
         (subscription,) = backend.subscriptions
         backend.publish(TOPIC_X)
@@ -440,7 +483,7 @@ async def test_first_frame() -> None:
 async def test_retry_is_randomised_within_bounds() -> None:
     retries = []
     for _ in range(200):
-        reader = await connect("f=stream.alpha&since=1")
+        reader = await connect(f"f=stream.alpha&since={now_ms()}")
         try:
             retries.append(int((await reader.frame()).retry or "-1"))
         finally:
@@ -458,7 +501,7 @@ async def test_retry_reaches_each_bound(
 ) -> None:
     # A random draw can't show a bound off by one; a draw that always lands on it can.
     monkeypatch.setattr(random, "randint", pick)
-    reader = await connect("f=stream.alpha&since=1")
+    reader = await connect(f"f=stream.alpha&since={now_ms()}")
     try:
         first = await reader.frame()
     finally:
@@ -506,7 +549,9 @@ async def test_the_first_id_is_since(query: str, header: str | None, first_id: s
 @pytest.mark.asyncio
 async def test_a_heartbeat_every_heartbeat_seconds() -> None:
     with live(HEARTBEAT_SECONDS=0.05):
-        reader = await connect("f=stream.alpha&since=1")
+        # Built before `since` is taken, or its gap is later than the margin allows.
+        get_backend()
+        reader = await connect(f"f=stream.alpha&since={now_ms()}")
     try:
         await reader.frame()
         heartbeats = [await reader.frame(within=1), await reader.frame(within=1)]
@@ -529,7 +574,7 @@ async def test_a_publish_after_a_heartbeat_is_delivered() -> None:
     # A get abandoned when a heartbeat timed out must not swallow the next topic.
     with live(HEARTBEAT_SECONDS=0.3):
         backend = get_backend()
-        reader = await connect("f=stream.alpha&since=1")
+        reader = await connect(f"f=stream.alpha&since={now_ms()}")
     try:
         await reader.frame()
         heartbeat = await reader.frame(within=1)
@@ -547,12 +592,14 @@ async def test_a_publish_after_a_heartbeat_is_delivered() -> None:
 @pytest.mark.spec(FRAMES)
 @pytest.mark.asyncio
 async def test_a_live_refresh_names_the_refs_of_each_topic(backend: TrackingBackend) -> None:
-    reader = await connect("f=stream.alpha&f=stream.beta:1&f=stream.gamma&since=1")
-    backend.publish(TOPIC_X)
-    backend.publish(TOPIC_Y)
+    reader = await connect(f"f=stream.alpha&f=stream.beta:1&f=stream.gamma&since={now_ms()}")
     try:
         first = await reader.frame()
-        frames = [await reader.frame(), await reader.frame()]
+        pending = await next_live_frame(reader)
+        backend.publish(TOPIC_X)
+        frames = [await pending]
+        backend.publish(TOPIC_Y)
+        frames.append(await reader.frame())
     finally:
         await reader.close()
 
@@ -571,7 +618,7 @@ async def test_a_live_refresh_names_the_refs_of_each_topic(backend: TrackingBack
 @pytest.mark.spec(FRAMES)
 @pytest.mark.asyncio
 async def test_a_ref_sent_twice_is_named_once(backend: TrackingBackend) -> None:
-    reader = await connect("f=stream.alpha&f=stream.alpha&since=1")
+    reader = await connect(f"f=stream.alpha&f=stream.alpha&since={now_ms()}")
     backend.publish(TOPIC_X)
     try:
         await reader.frame()
@@ -587,7 +634,7 @@ async def test_a_ref_sent_twice_is_named_once(backend: TrackingBackend) -> None:
 async def test_every_event_has_a_data_line() -> None:
     with live(HEARTBEAT_SECONDS=0.05):
         backend = get_backend()
-        reader = await connect("f=stream.alpha&since=1")
+        reader = await connect(f"f=stream.alpha&since={now_ms()}")
     try:
         frames = [await reader.frame(), await reader.frame(within=1)]
         backend.publish(TOPIC_X)

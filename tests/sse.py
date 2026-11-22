@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from dataclasses import dataclass
 from dataclasses import field
 from typing import TYPE_CHECKING
@@ -24,6 +25,11 @@ if TYPE_CHECKING:
 
 # Long enough for a loaded CI runner; a frame that is due arrives in milliseconds.
 TIMEOUT = 2.0
+
+
+def now_ms() -> int:
+    """The current time as the stream reads it: a `since` no catch-up rule refuses."""
+    return int(time.time() * 1000)
 
 
 @dataclass

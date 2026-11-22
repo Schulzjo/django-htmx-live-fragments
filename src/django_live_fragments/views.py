@@ -63,7 +63,7 @@ def _non_atomic_requests_for_every_database[View: Callable[..., Any]](view: View
 
 @login_not_required
 @_non_atomic_requests_for_every_database
-async def stream_view(request: HttpRequest) -> StreamingHttpResponse | HttpResponseBadRequest:
+async def stream_view(request: HttpRequest) -> StreamingHttpResponse | HttpResponse:
     """The page's one stream: `?f=` names its refs, `since` where its catch-up starts."""
     if not isinstance(request, ASGIRequest):
         # A WSGI server consumes the stream to its end before it sends a byte.
