@@ -78,15 +78,21 @@ Write `.plans/spike-<slug>.md` in the main checkout, at most about two screens:
 - **Measured:** what ran, on which versions, engines and servers, with the numbers in a
   table, and the commit of `spike/<slug>` that reruns them (the one command).
 - **Spec:** "no spec change", or the edit the answer calls for, quoted where the spec
-  would change, with the decision it needs and the options. The maintainer decides; the
-  spike makes no edit.
+  would change, with the decision it needs. The spike makes no edit.
+- **Questions for the maintainer:** each as AGENTS.md's *Conventions* say a question is,
+  numbered: a sentence ending in "?" ("Should client.md's sentence '…' be corrected to
+  '…'?"), then the options, the recommended one first, each saying what follows (a
+  `docs/` PR, a decision file, a note for a later phase). Accepting the note is always
+  the first question.
 - **For the implementation:** what a later PR should know (a trap, a seed for its tests),
   each naming the phase and PR from its plan.
 - **Limits:** what wasn't measured, and the reviewer's findings left open.
 - **Time:** how long the spike took, against its time box.
 
 Then report in chat, briefly: the answer, the spec impact, the note's path, and the
-check's findings. Stop there for the maintainer's review.
+check's findings. Then ask the note's questions with the `AskUserQuestion` tool (at most
+four per call), the same options in the same order, and wait. The maintainer may also
+answer in chat, by the questions' numbers.
 
 When the maintainer accepts the note, in this session:
 

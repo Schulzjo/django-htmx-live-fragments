@@ -104,7 +104,8 @@ new, later-dated file that supersedes the old one.
 Each PR of a phase is built by `/impl-pr <branch>` in a new session, which follows the
 steps above: it stops after the plan only when the plan has a spec edit the phase plan
 doesn't name, a public name the spec doesn't list, a proposed split, a change to what
-merged code does, or a looser test of a non-negotiable, and otherwise ends with the PR
+merged code does, a change to a non-negotiable or an import it doesn't allow, or a test of
+a non-negotiable that allows more than the non-negotiable names, and otherwise ends with the PR
 open and its CI run, for the maintainer to merge. A phase-0 spike is run by
 `/spike <branch>` in a new session, in a worktree of its own, and ends with a note for
 the maintainer's review.
@@ -157,6 +158,11 @@ don't catch.
 
 ## Conventions
 
+- **A question to the maintainer is a question:** one sentence ending in "?", which
+  makes sense without the plan or note open and names what it is about. Under it come the
+  options, the recommended one first with its reason in a line, each saying what it
+  changes. A choice you made that nobody needs to decide is not a question; it goes into
+  the plan or the PR's *Notes*.
 - **Comments state a non-obvious present fact**, in the present tense, in one to three
   lines, and link to the spec or a decision when the reason is longer. No history ("used
   to", "was changed in"), no phase numbers: history goes in decision files and commit

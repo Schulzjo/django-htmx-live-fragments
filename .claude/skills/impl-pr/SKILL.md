@@ -59,15 +59,19 @@ Write `.plans/<branch name without its prefix>.md`, at most about one screen:
 - **Tests:** for each test, its name, its markers (`spec(...)`, `required(...)` where the
   block names a required test, and that row's section), its tier, and the rule it proves in
   one line, quoted from the spec where a sentence states it.
-- **Code:** the files created or changed, and every public name added. A public name the
-  spec doesn't list needs a decision file (non-negotiable 6): don't plan one, ask.
+- **Code:** the files created or changed, every public name added, and every import from
+  outside the package, Django and the standard library. A public name the spec doesn't
+  list needs a decision file (non-negotiable 6): don't plan one, ask.
 - **Size:** an estimate of the lines of code and of tests. Above about 200 lines of code,
   propose a split into two PRs, each with its own sections and tests; tests may take as
   many lines as the rules need.
 - **Hard to test:** each rule you think no test can prove, with the reason. This is a
   claim for the reviewer to try with a mutant (section 6), not a decision: plan no gap.
 - **Questions:** where the spec leaves a choice this PR can't avoid, or seems to say two
-  things. Each with your recommended answer. None is a reason not to finish the plan.
+  things. Each is written as AGENTS.md's *Conventions* say a question is: a sentence
+  ending in "?", then the options, your recommended one first. None is a reason not to
+  finish the plan. A choice you made that nobody needs to decide goes under *Code* or
+  *Tests*, not here.
 
 Then stop only if the plan has one of these:
 
@@ -77,12 +81,18 @@ Then stop only if the plan has one of these:
 - a proposed split;
 - a change to what code an earlier PR merged does. An addition the phase plan names (a new
   export, a new step in `ready()`) is not one;
-- a test of a non-negotiable made looser: a scan in `tests/test_boundaries.py` that
-  allows one more module, function or call, or a check that accepts more than before.
+- a change to a non-negotiable in AGENTS.md, or an import non-negotiable 1 doesn't allow;
+- a test of a non-negotiable that allows more than the non-negotiable names: a scan in
+  `tests/test_boundaries.py` that allows one more module, function or call, or a check
+  that accepts more than before. Allowing what the non-negotiable itself names (the stream
+  view reading client data) is not one.
 
-If it stops, say the plan is ready for review, with its path, what made it stop, and the
-questions. The maintainer approves it, changes it, or answers the questions; nothing below
-starts before. Otherwise say in one line that the plan is written, and go on with section 3:
+If it stops, say in one line that the plan is ready, with its path, then ask with the
+`AskUserQuestion` tool (at most four questions per call): first what made it stop, as a
+question ("May the scan in `tests/test_boundaries.py` allow `checks.py` to call
+`get_template`?"), then the plan's questions. Each option says what follows from it, and
+the recommended one comes first. Nothing below starts before the answers; an answer that
+changes the plan changes the file first. Otherwise say in one line that the plan is written, and go on with section 3:
 each question takes your recommended answer, and the final report lists them (section 7)
 for the maintainer to override.
 
@@ -194,7 +204,8 @@ Then report in chat, briefly:
 - the review: findings per pass, what was fixed, what is in *Notes*;
 - the size: lines of code and of tests (`git diff --stat`);
 - any spec edit, and any question still open;
-- if the plan didn't stop: its questions, each with the answer taken.
+- if the plan didn't stop: its questions, each as "<the question>? Taken: <answer>", so the
+  maintainer can override one in a line.
 
 Stop there: the maintainer reviews the PR and merges it, or asks for changes in this
 session. The PR's box in the phase issue is ticked by the next `/impl-pr` once the PR is

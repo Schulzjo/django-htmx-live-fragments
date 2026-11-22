@@ -63,7 +63,9 @@ reason. Check the file against `.plans/spec-report.json` with `.plans/check_cove
 - The spec is the finished design. Don't review it, improve it or change it.
 - Answer from the repository before asking: the spec, the decisions, the merged code,
   `tests/conformance.py`, the ledger. What none of them settles goes under "Questions for
-  the maintainer", each with your recommended answer. A question is never a reason to stop.
+  the maintainer", numbered, each written as AGENTS.md's *Conventions* say a question is:
+  a sentence ending in "?", then the options, your recommended one first. A question is
+  never a reason to stop.
 - Don't add work the spec doesn't ask for, and don't drop work it does. A helper or a
   fixture no section states names the section it serves.
 - Use the spec's names exactly: settings, constants, frames, test names.
@@ -72,7 +74,8 @@ reason. Check the file against `.plans/spec-report.json` with `.plans/check_cove
 
 The phase files, the coverage file, and a short summary in chat: each phase with its
 number of PRs, what moved against the phase files as they were (and why), the coverage check's
-result, and the questions. Then stop for the maintainer's review.
+result. Then ask the questions with the `AskUserQuestion` tool (at most four per call;
+the rest by number in chat), and stop for the maintainer's review.
 
 Never post a new issue: `/impl-pr` posts a phase's issue when the phase's first PR starts
 and the phase before it is closed. A phase whose file says `Revise before posting` loses
