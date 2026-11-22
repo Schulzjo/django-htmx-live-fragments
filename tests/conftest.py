@@ -3,7 +3,7 @@ from importlib.util import find_spec
 
 import pytest
 
-pytest_plugins = ["pytester", "tests.conformance"]
+pytest_plugins = ["pytester", "tests.conformance", "tests.timeouts"]
 
 # The browser tests import Playwright, which only the `browser` dependency group installs.
 collect_ignore = [] if find_spec("playwright") else ["browser"]

@@ -17,6 +17,7 @@ permissions:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -29,6 +30,7 @@ jobs:
   test:
     name: test (py${{ matrix.python }}, django ${{ matrix.django }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # No Django release declares Python 3.15 support yet. Make it blocking, and add the
     # classifier (pyproject.toml: max_supported_python), once one does.
     continue-on-error: ${{ matrix.python == '3.15' }}
@@ -47,11 +49,13 @@ jobs:
       # The lock resolves the newest Django; each job then pins its own series.
       - run: uv pip install "django~=${{ matrix.django }}.0"
       - run: uv run --no-sync python -c "import django; print('Django', django.get_version())"
-      - run: uv run --no-sync pytest
+      # The ten slowest tests, so one creeping toward its timeout shows in every run.
+      - run: uv run --no-sync pytest --durations=10
 
   browser:
     name: browser (${{ matrix.browser }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -65,7 +69,7 @@ jobs:
       - run: uv sync --locked --no-default-groups --group test --group browser
       - run: uv run --no-sync playwright install --with-deps ${{ matrix.browser }}
       # Selecting no test exits non-zero, so a job that lost its browser tests can't pass.
-      - run: uv run --no-sync pytest -m browser --browser ${{ matrix.browser }} --tracing retain-on-failure
+      - run: uv run --no-sync pytest -m browser --durations=10 --browser ${{ matrix.browser }} --tracing retain-on-failure
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -75,6 +79,7 @@ jobs:
 
   bus:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # One job against all three servers, not a server per job of the version matrix.
     services:
       redis7:
@@ -100,10 +105,11 @@ jobs:
       - run: uv sync --locked --no-default-groups --group test
       # With CI set, a test that finds no server fails, never skips, and one test fails
       # unless LF_TEST_BUS_URLS names exactly the three servers above.
-      - run: uv run --no-sync pytest -m bus
+      - run: uv run --no-sync pytest -m bus --durations=10
 
   package:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3

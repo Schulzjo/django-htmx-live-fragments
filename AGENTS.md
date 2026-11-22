@@ -221,6 +221,10 @@ in good faith, such as a check dropped, a step moved or a value read from the wr
 - **The scans in `tests/test_boundaries.py`** are tripwires for honest mistakes (an
   import, a direct read, a call in the wrong function), not proofs against deliberate
   evasion: don't extend them to `getattr` by string or aliases.
+- **Every test has 30 seconds** (pytest-timeout, `pyproject.toml`). A test that waits on
+  purpose, like one of the client's 30 s timer, sets its own `@pytest.mark.timeout(n)`;
+  any other test past a third of its limit is named at the end of the run
+  (`tests/timeouts.py`), and CI prints the ten slowest of each job.
 - **mutmut** mutates the modules in `[tool.mutmut]`'s `only_mutate`. It skips decorated
   functions, module-level constants (the regexes) and the exception types in `except`;
   mutants for those are written by hand. `process_isolation = "forkserver"` is needed on
