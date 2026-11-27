@@ -33,3 +33,5 @@ test-results/
 
 # mutmut: its working copy of the source and the tests
 mutants/
+# Hypothesis: its database of failing examples
+.hypothesis/

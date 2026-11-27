@@ -44,6 +44,7 @@ dev = [
   "mutmut>=3.8.1",
 ]
 test = [
+  "hypothesis>=6.170.17",
   "pytest>=9.2",
   "pytest-asyncio>=1.4.1",
   "pytest-django>=4.14",
