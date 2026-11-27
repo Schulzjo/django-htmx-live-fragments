@@ -45,6 +45,8 @@ VIEW = "stream.md#the-stream-view"
 TIME = "wire-format.md#time"
 
 URL = "/_live/stream/"
+# The connect's deadline in the tests of a stalled bus: two 0.2 s steps together pass it.
+CONNECT_TIMEOUT = 0.3
 MARGIN = int(conf.CATCH_UP_MARGIN * 1000)
 TTL = int(conf.LAST_PUBLISHED_TTL * 1000)
 
@@ -347,18 +349,22 @@ async def test_subscribe_comes_before_both_reads() -> None:
 async def faulty_connect(
     monkeypatch: pytest.MonkeyPatch, delays: dict[str, float], raises: set[str]
 ) -> tuple[int, float, ConnectFaultBackend]:
-    """The status of a connect whose steps stall or raise, how long it took, and the backend."""
-    monkeypatch.setattr(conf, "CONNECT_TIMEOUT", 0.3)
+    """The status of a connect whose steps stall or raise, the seconds from its first bus step, and the backend.
+
+    Counted from the first step, not the request: the client, middleware and resolving the
+    refs come before CONNECT_TIMEOUT's clock starts, and a loaded runner can spend a second there.
+    """
+    monkeypatch.setattr(conf, "CONNECT_TIMEOUT", CONNECT_TIMEOUT)
     monkeypatch.setattr(ConnectFaultBackend, "delays", delays)
     monkeypatch.setattr(ConnectFaultBackend, "raises", frozenset(raises))
     with live("ConnectFaultBackend"):
         backend = get_backend()
         assert isinstance(backend, ConnectFaultBackend)
         loop = asyncio.get_running_loop()
-        started = loop.time()
         async with asyncio.timeout(5):
             response = await AsyncClient().get(f"{URL}?f=cu.a&since={now_ms()}")
-        took = loop.time() - started
+        assert backend.first_step_at is not None
+        took = loop.time() - backend.first_step_at
     if response.status_code == HTTPStatus.OK:
         await StreamReader(response).close()
     return response.status_code, took, backend
@@ -382,7 +388,8 @@ async def test_503_when_the_connect_takes_longer_than_connect_timeout(
     status, took, backend = await faulty_connect(monkeypatch, delays, set())
 
     assert status == HTTPStatus.SERVICE_UNAVAILABLE
-    assert took < 1
+    # CONNECT_TIMEOUT's deadline is set just before the first step, so a hair under it counts.
+    assert CONNECT_TIMEOUT - 0.05 <= took < CONNECT_TIMEOUT + 0.5
     assert all(backend.closed(subscription) for subscription in backend.subscriptions)
     assert len(backend.subscriptions) == (0 if "subscribe" in delays and math.isinf(delays["subscribe"]) else 1)
 
