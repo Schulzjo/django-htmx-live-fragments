@@ -27,7 +27,9 @@ ROOT_URLCONF = "tests.project.urls"
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": ":memory:",
+        # A file, for servers that share one (tests/browser/serve.py): `:memory:` gives
+        # every connection its own empty database.
+        "NAME": os.environ.get("LF_TEST_DATABASE", ":memory:"),
     },
     # A second database, for refresh(using=…), which waits for its commit.
     "other": {

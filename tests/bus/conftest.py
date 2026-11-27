@@ -4,19 +4,30 @@
 URLs: both client libraries accept that scheme. `compose.yaml` starts the servers CI uses.
 `LF_TEST_TOXIPROXY` is the URL of Toxiproxy's HTTP API, which reaches each server by its
 name, on port 6379, as compose and CI name their services (`tests/toxiproxy.py`).
+`workers` serves the test project from two uvicorn processes (`tests/workers.py`), and
+`restart_bus` restarts a server with `docker`, which the bus tier needs on the `PATH`.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
+import subprocess
+import time
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import pytest
+import redis
 
 from tests import toxiproxy as toxiproxy_api
+from tests.pubsub_backends import FORCED
+from tests.workers import Worker
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Iterator
+    from pathlib import Path
 
 VARIABLE = "LF_TEST_BUS_URLS"
 # The servers of compose.yaml and of CI's `bus` job.
@@ -94,3 +105,92 @@ def bus_proxy(toxiproxy: toxiproxy_api.Toxiproxy, bus_name: str) -> Iterator[tox
         yield proxy
     finally:
         toxiproxy.delete(proxy)
+
+
+@pytest.fixture(params=["redis", "valkey"])
+def bus_library(request: pytest.FixtureRequest) -> str:
+    """The client library the workers' `PubSubBackend` uses; the test runs once per library."""
+    library: str = request.param
+    return library
+
+
+@pytest.fixture
+def workers(
+    toxiproxy: toxiproxy_api.Toxiproxy, bus_name: str, bus_url: str, bus_library: str, tmp_path: Path
+) -> Iterator[tuple[Worker, Worker]]:
+    """Two workers serving the test project from one SQLite file, each with `PubSubBackend`
+    through a proxy of its own to the bus server the test runs against, so that one
+    worker's bus connection can be faulted alone. They are stopped after the test."""
+    database = tmp_path / "db.sqlite3"
+    started: list[Worker] = []
+    # Every step of the cleanup runs, also after one raises: last in, first out, so each
+    # proxy is healed before its worker stops, and deleted once it has.
+    with contextlib.ExitStack() as cleanup:
+        for name in ("a", "b"):
+            proxy = toxiproxy.create(upstream=f"{bus_name}:6379")
+            cleanup.callback(toxiproxy.delete, proxy)
+            worker = Worker(
+                name, backend=FORCED[bus_library], backend_url=proxy.url_for(bus_url), database=database, proxy=proxy
+            )
+            cleanup.callback(worker.stop)
+            cleanup.callback(proxy.heal)
+            # One after the other: the first migrates the file, and the second finds it done.
+            worker.start()
+            started.append(worker)
+        yield started[0], started[1]
+
+
+RESTART_SECONDS = 30
+
+
+def _container_publishing(port: int) -> str:
+    found = subprocess.run(  # noqa: S603
+        ["docker", "ps", "--quiet", "--filter", f"publish={port}"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=RESTART_SECONDS,
+    ).stdout.split()
+    if len(found) != 1:
+        message = f"expected one container publishing port {port}, found {found or 'none'}"
+        raise RuntimeError(message)
+    return found[0]
+
+
+@pytest.fixture
+def restart_bus(bus_url: str) -> Callable[[], None]:
+    """Restarts the bus server the test runs against, which comes back without its data, as
+    a server without persistence does; returns once it answers.
+
+    CI's servers keep the image's default save points, so a plain restart would save the
+    data on SIGTERM and load it again: the data is flushed and saved first."""
+    port = urlsplit(bus_url).port
+    assert port is not None
+
+    def restart() -> None:
+        container = _container_publishing(port)
+        client = redis.Redis.from_url(bus_url, socket_timeout=toxiproxy_api.SECONDS)
+        try:
+            client.config_set("save", "")
+            client.flushall()
+            client.save()
+            subprocess.run(  # noqa: S603
+                ["docker", "restart", container],  # noqa: S607
+                capture_output=True,
+                check=True,
+                timeout=RESTART_SECONDS,
+            )
+            deadline = time.monotonic() + RESTART_SECONDS
+            while True:
+                try:
+                    keys = client.dbsize()
+                    break
+                except (redis.ConnectionError, redis.TimeoutError, redis.BusyLoadingError):
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.1)
+        finally:
+            client.close()
+        assert keys == 0, f"the bus server on port {port} restarted with {keys} keys"
+
+    return restart
