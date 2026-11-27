@@ -208,7 +208,14 @@ connection instead of reconnecting.
   `PUBLISH_TIMEOUT` in total: connecting, sending and waiting for the reply, the
   client library's retries included. Past that it fails, and `refresh()` logs it
   ([publishing.md](publishing.md)). Without a deadline, a stalled bus would hang every
-  request that writes.
+  request that writes. Each wait is bounded by the time left when it starts, so a stalled
+  bus, or an unreachable address, can't hold a publish past the deadline. What runs past
+  it: on a path that answers, but slowly, a new connection's handshake (the client
+  library's round trips before the first command) and a reply that arrives in pieces,
+  each piece waiting up to the time left when the reply's wait began; a host name with
+  several addresses, none answering, which the client library tries in turn, each with
+  the time left when the connect began; and the lookup of any host name, which has no
+  deadline. A `BACKEND_URL` with an IP address avoids the last two.
 - A connect's subscribe and its reads (the last-published times and the last bus gap)
   share `CONNECT_TIMEOUT` ([stream.md](stream.md#the-stream-view)).
 - Each step of the listener's connect (opening the subscription connection, the

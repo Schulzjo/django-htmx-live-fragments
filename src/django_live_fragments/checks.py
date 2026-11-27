@@ -7,6 +7,7 @@ from dataclasses import fields
 from typing import Any
 
 from django.core import checks
+from django.core.exceptions import ImproperlyConfigured
 from django.template import TemplateDoesNotExist
 from django.template import TemplateSyntaxError
 from django.template.loader import get_template
@@ -14,6 +15,8 @@ from django.utils.module_loading import import_string
 
 from django_live_fragments import conf
 from django_live_fragments.backends.memory import MemoryBackend
+from django_live_fragments.backends.pubsub import PubSubBackend
+from django_live_fragments.backends.pubsub import _import_library
 from django_live_fragments.fragments import LiveFragment
 from django_live_fragments.fragments import registry
 
@@ -46,13 +49,20 @@ def _template_problem(cls: type[LiveFragment]) -> str | None:
 
 @checks.register
 def check_backend(app_configs: Any, **kwargs: Any) -> list[checks.CheckMessage]:
-    """E002: `BACKEND` is importable."""
+    """E002: `BACKEND` is importable, and a `PubSubBackend` finds its client library."""
     backend = conf.live_settings().BACKEND
     try:
-        import_string(backend)
+        imported = import_string(backend)
     except ImportError as error:
         msg = f"LIVE_FRAGMENTS['BACKEND'] is {backend!r}, which doesn't import: {error}"
         return [checks.Error(msg, id="django_live_fragments.E002")]
+    if isinstance(imported, type) and issubclass(imported, PubSubBackend):
+        # The client is picked as the backend picks it when it is built.
+        try:
+            _import_library(imported)
+        except ImproperlyConfigured as error:
+            msg = f"LIVE_FRAGMENTS['BACKEND'] is {backend!r}, which can't be built: {error}"
+            return [checks.Error(msg, id="django_live_fragments.E002")]
     return []
 
 
