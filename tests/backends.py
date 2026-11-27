@@ -164,12 +164,8 @@ class ConnectFaultBackend(TrackingBackend):
         self.calls: list[str] = []
         # Each step's event is set when the step starts.
         self.reached: defaultdict[str, asyncio.Event] = defaultdict(asyncio.Event)
-        # The event loop's time when the first step started, just after CONNECT_TIMEOUT's clock did.
-        self.first_step_at: float | None = None
 
     async def _step(self, name: str) -> None:
-        if self.first_step_at is None:
-            self.first_step_at = asyncio.get_running_loop().time()
         self.calls.append(name)
         self.reached[name].set()
         delay = self.delays.get(name, 0)
