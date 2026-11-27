@@ -4,6 +4,7 @@ See docs/spec/backends.md#pubsubbackend-and-its-client-libraries. What it sends 
 tests/bus/test_pubsub_publisher.py.
 """
 
+import asyncio
 import socket
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from django.test import override_settings
 
 from django_live_fragments import conf
 from django_live_fragments.backends.pubsub import PubSubBackend
+from django_live_fragments.backends.pubsub import _Listener
 from tests.pubsub_backends import RedisPubSubBackend
 from tests.pubsub_backends import ValkeyPubSubBackend
 
@@ -354,6 +356,22 @@ def test_two_threads_never_take_the_same_idle_connection(monkeypatch: pytest.Mon
 
     assert failures == []
     assert taken.count(pooled) == 1
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+@pytest.mark.asyncio
+async def test_the_subscription_connection_has_no_timeout_and_no_retries(library: str) -> None:
+    # Options in the query string win over keyword arguments in both libraries' from_url.
+    # Nothing listens on port 1, so the listener stops at once.
+    backend = _built(_forced(library), "redis://127.0.0.1:1/0?socket_timeout=5&retry_on_timeout=true")
+    listener = _Listener(backend, asyncio.get_running_loop())
+    await asyncio.gather(listener.task, return_exceptions=True)
+
+    connection = listener.pubsub.connection_pool.make_connection()
+
+    assert isinstance(connection, backend._library.asyncio.Connection)  # noqa: SLF001
+    assert connection.socket_timeout is None
+    assert connection.retry._retries == 0  # noqa: SLF001
 
 
 def test_the_extras_install_their_library() -> None:
