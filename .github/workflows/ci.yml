@@ -50,13 +50,11 @@ jobs:
       - run: uv pip install "django~=${{ matrix.django }}.0"
       - run: uv run --no-sync python -c "import django; print('Django', django.get_version())"
       # The ten slowest tests, so one creeping toward its timeout shows in every run.
-      # This branch only: the suite five times, each connect-timeout timeline kept.
+      # This branch only: the suite five times; a slow connect prints its timeline.
       - run: |
           rc=0
-          for i in 1 2 3 4 5; do LF_TIMING_FILE=timing.txt uv run --no-sync pytest --durations=10 || rc=1; done
+          for i in 1 2 3 4 5; do echo "== suite $i"; uv run --no-sync pytest --durations=10 || rc=1; done
           exit $rc
-      - if: always()
-        run: cat timing.txt
 
   browser:
     name: browser (${{ matrix.browser }})

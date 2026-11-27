@@ -162,15 +162,22 @@ class ConnectFaultBackend(TrackingBackend):
         self.calls: list[str] = []
         # Each step's event is set when the step starts.
         self.reached: defaultdict[str, asyncio.Event] = defaultdict(asyncio.Event)
+        self.marks: list[tuple[str, float]] = []
 
     async def _step(self, name: str) -> None:
+        # Diagnostics of this branch only: when each step started and when it was cancelled.
+        self.marks.append((f"{name} started", time.monotonic()))
         self.calls.append(name)
         self.reached[name].set()
         delay = self.delays.get(name, 0)
-        if math.isinf(delay):
-            await asyncio.Event().wait()
-        elif delay:
-            await asyncio.sleep(delay)
+        try:
+            if math.isinf(delay):
+                await asyncio.Event().wait()
+            elif delay:
+                await asyncio.sleep(delay)
+        except asyncio.CancelledError:
+            self.marks.append((f"{name} cancelled", time.monotonic()))
+            raise
         if name in self.raises:
             msg = f"{name} failed: the bus is down"
             raise BusError(msg)

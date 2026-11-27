@@ -7,19 +7,14 @@ docs/spec/wire-format.md#time. Times are in milliseconds. The fragments touch no
 from __future__ import annotations
 
 import asyncio
-import gc
 import json
 import math
-import os
 import re
-import threading
-import time
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from typing import Any
 
 import pytest
-from django.core.signals import request_finished
 from django.test import AsyncClient
 from django.test import RequestFactory
 from django.test import override_settings
@@ -356,120 +351,19 @@ async def faulty_connect(
     monkeypatch.setattr(conf, "CONNECT_TIMEOUT", 0.3)
     monkeypatch.setattr(ConnectFaultBackend, "delays", delays)
     monkeypatch.setattr(ConnectFaultBackend, "raises", frozenset(raises))
-    timing = _Timing(monkeypatch)
     with live("ConnectFaultBackend"):
         backend = get_backend()
         assert isinstance(backend, ConnectFaultBackend)
         loop = asyncio.get_running_loop()
         started = loop.time()
-        timing.start(started)
-        try:
-            async with asyncio.timeout(5):
-                response = await AsyncClient().get(f"{URL}?f=cu.a&since={now_ms()}")
-        finally:
-            timing.mark("response")
-            await timing.stop()
+        async with asyncio.timeout(5):
+            response = await AsyncClient().get(f"{URL}?f=cu.a&since={now_ms()}")
         took = loop.time() - started
-    TIMELINES.append(timing.line(took))
+        backend.marks.append(("response", loop.time()))
+        backend.marks.insert(0, ("request", started))
     if response.status_code == HTTPStatus.OK:
         await StreamReader(response).close()
     return response.status_code, took, backend
-
-
-# Diagnostics of this branch only: where a slow connect spends its time on a CI runner.
-TIMELINES: list[str] = []
-
-
-class _Timing:
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.marks: list[tuple[str, float]] = []
-        self.gc: list[str] = []
-        self.lag = (0.0, 0.0)
-        self._gc_started = 0.0
-        self._started = 0.0
-        self._monitor: asyncio.Task[None] | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
-        connect, resolve, step = stream.connect, stream._resolve_refs, ConnectFaultBackend._step  # noqa: SLF001
-
-        async def timed_connect(*args: Any, **kwargs: Any) -> Any:
-            self.mark("connect entered")
-            try:
-                return await connect(*args, **kwargs)
-            finally:
-                self.mark("connect returned")
-
-        def timed_resolve(*args: Any, **kwargs: Any) -> Any:
-            self.mark(f"resolve started in {threading.current_thread().name}")
-            try:
-                return resolve(*args, **kwargs)
-            finally:
-                self.mark("resolve ended")
-
-        async def timed_step(backend: ConnectFaultBackend, name: str) -> None:
-            self.mark(f"{name} started")
-            try:
-                await step(backend, name)
-            except asyncio.CancelledError:
-                self.mark(f"{name} cancelled")
-                raise
-            self.mark(f"{name} ended")
-
-        def finished(**_: object) -> None:
-            self.mark(f"request_finished in {threading.current_thread().name}")
-
-        self._finished = finished
-        monkeypatch.setattr(stream, "connect", timed_connect)
-        monkeypatch.setattr(stream, "_resolve_refs", timed_resolve)
-        monkeypatch.setattr(ConnectFaultBackend, "_step", timed_step)
-
-    def now(self) -> float:
-        # Loop time is time.monotonic(), readable from any thread.
-        return time.monotonic()
-
-    def mark(self, what: str) -> None:
-        self.marks.append((what, self.now()))
-
-    def _on_gc(self, phase: str, info: dict[str, int]) -> None:
-        if phase == "start":
-            self._gc_started = self.now()
-        else:
-            took = (self.now() - self._gc_started) * 1000
-            at = (self._gc_started - self._started) * 1000
-            self.gc.append(f"gen{info['generation']} at {at:.0f} ms took {took:.1f} ms")
-
-    async def _watch_loop(self) -> None:
-        while True:
-            before = self.now()
-            await asyncio.sleep(0.01)
-            lag = self.now() - before - 0.01
-            if lag > self.lag[0]:
-                self.lag = (lag, before - self._started)
-
-    def start(self, started: float) -> None:
-        self._started = started
-        request_finished.connect(self._finished)
-        gc.callbacks.append(self._on_gc)
-        # No loop watcher: waking the loop every 10 ms hides a loop that oversleeps a deadline.
-
-    async def stop(self) -> None:
-        request_finished.disconnect(self._finished)
-        gc.callbacks.remove(self._on_gc)
-
-    def line(self, took: float) -> str:
-        marks = ", ".join(f"{what} {(at - self._started) * 1000:.0f}" for what, at in self.marks)
-        lag, at = self.lag
-        return (
-            f"took {took * 1000:.0f} ms | {marks} | worst loop lag {lag * 1000:.0f} ms at {at * 1000:.0f} | "
-            f"gc: {'; '.join(self.gc) or 'none'} | threads {threading.active_count()}"
-        )
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _write_timelines() -> Iterator[None]:
-    yield
-    if (path := os.environ.get("LF_TIMING_FILE")) and TIMELINES:
-        with open(path, "a") as file:  # noqa: PTH123
-            file.writelines(f"{line}\n" for line in TIMELINES)
 
 
 @pytest.mark.spec(VIEW)
@@ -490,7 +384,8 @@ async def test_503_when_the_connect_takes_longer_than_connect_timeout(
     status, took, backend = await faulty_connect(monkeypatch, delays, set())
 
     assert status == HTTPStatus.SERVICE_UNAVAILABLE
-    assert took < 1, TIMELINES[-1]
+    timeline = ", ".join(f"{what} {(at - backend.marks[0][1]) * 1000:.0f}" for what, at in backend.marks)
+    assert took < 1, f"timeline in ms: {timeline}"
     assert all(backend.closed(subscription) for subscription in backend.subscriptions)
     assert len(backend.subscriptions) == (0 if "subscribe" in delays and math.isinf(delays["subscribe"]) else 1)
 
