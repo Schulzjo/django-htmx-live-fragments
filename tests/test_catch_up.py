@@ -7,7 +7,6 @@ docs/spec/wire-format.md#time. Times are in milliseconds. The fragments touch no
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import gc
 import json
 import math
@@ -450,15 +449,11 @@ class _Timing:
         self._started = started
         request_finished.connect(self._finished)
         gc.callbacks.append(self._on_gc)
-        self._monitor = asyncio.get_running_loop().create_task(self._watch_loop())
+        # No loop watcher: waking the loop every 10 ms hides a loop that oversleeps a deadline.
 
     async def stop(self) -> None:
         request_finished.disconnect(self._finished)
         gc.callbacks.remove(self._on_gc)
-        assert self._monitor is not None
-        self._monitor.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await self._monitor
 
     def line(self, took: float) -> str:
         marks = ", ".join(f"{what} {(at - self._started) * 1000:.0f}" for what, at in self.marks)
