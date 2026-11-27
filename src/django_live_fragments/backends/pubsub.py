@@ -30,6 +30,8 @@ SCHEMES = {
     "valkey": {"valkey": "valkey", "valkeys": "valkeys", "redis": "valkey", "rediss": "valkeys", "unix": "unix"},
     "redis": {"valkey": "redis", "valkeys": "rediss", "redis": "redis", "rediss": "rediss", "unix": "unix"},
 }
+# The command connections one listener keeps, however many streams it serves.
+_COMMAND_CONNECTIONS = 10
 
 
 def _import(name: str) -> ModuleType:
@@ -133,6 +135,16 @@ class PubSubBackend(Backend):
 
     def _asyncio_pool(self, kwargs: dict[str, Any]) -> Any:
         return self._library.asyncio.ConnectionPool(connection_class=self._asyncio_connection_class, **kwargs)
+
+    def _command_pool(self) -> Any:
+        # A command waits for a free connection instead of opening one per stream, or failing
+        # as redis-py's pool does past 100; the caller's deadline bounds the wait.
+        return self._library.asyncio.BlockingConnectionPool(
+            connection_class=self._asyncio_connection_class,
+            max_connections=_COMMAND_CONNECTIONS,
+            timeout=None,
+            **self._command_kwargs,
+        )
 
     def _new_connection(self) -> Any:
         return self._connection_class(**self._connection_kwargs)
@@ -241,6 +253,13 @@ class PubSubBackend(Backend):
         # The caller's deadline bounds the read: a connect's reads share CONNECT_TIMEOUT. A
         # cancelled command disconnects its connection, so no reply is left behind on it.
         commands = self._current_listener().commands
+        # In a task of its own: redis-py keeps an exception it caught while opening a
+        # connection (its maintenance-notifications probe) in a reference cycle, whose frames
+        # reach up to the caller's, and so to a stream's response, whose close then waits for
+        # the cyclic garbage collector (docs/spec/stream.md#the-stream-view).
+        return await asyncio.ensure_future(self._read_once_more(commands, command))
+
+    async def _read_once_more(self, commands: Any, command: tuple[object, ...]) -> Any:
         try:
             return await commands.execute_command(*command)
         except self._library.ConnectionError:
@@ -281,10 +300,13 @@ class _Listener:
         self.pubsub = self.library.asyncio.client.PubSub(
             connection_pool=backend._asyncio_pool(backend._subscription_kwargs)  # noqa: SLF001
         )
-        self.commands = self.library.asyncio.Redis(
-            connection_pool=backend._asyncio_pool(backend._command_kwargs)  # noqa: SLF001
-        )
+        self.commands = self.library.asyncio.Redis(connection_pool=backend._command_pool())  # noqa: SLF001
         self.fan_out: dict[str, set[_PubSubSubscription]] = {}
+        # Channels that lost their last subscription, for the task that unsubscribes them.
+        self.unused: set[str] = set()
+        self.unsubscribing: asyncio.Task[None] | None = None
+        # The tasks that release `sending` for a cancelled subscribe once its batch is confirmed.
+        self.releasing: set[asyncio.Task[None]] = set()
         # Every channel the bus has confirmed on this connection.
         self.subscribed: set[str] = set()
         # Each channel sent and not yet confirmed, and the batches that wait for it: the
@@ -311,6 +333,29 @@ class _Listener:
                 subscribed.discard(subscription)
                 if not subscribed:
                     del self.fan_out[channel]
+                    self.unused.add(channel)
+        # The UNSUBSCRIBE is sent by a task, so that close() never waits for the bus.
+        if self.unused and (self.unsubscribing is None or self.unsubscribing.done()):
+            self.unsubscribing = self.loop.create_task(self._unsubscribe())
+
+    async def _unsubscribe(self) -> None:
+        """UNSUBSCRIBE each confirmed channel that still has no subscription."""
+        async with self.sending:
+            while self.unused and not self.stopped:
+                # Out of `subscribed` before the send, so a subscribe after it sends SUBSCRIBE again.
+                channels = [
+                    channel for channel in self.unused if channel in self.subscribed and channel not in self.fan_out
+                ]
+                self.unused.clear()
+                if not channels:
+                    # With no channel, UNSUBSCRIBE would drop every one.
+                    continue
+                self.subscribed.difference_update(channels)
+                try:
+                    await self.pubsub.unsubscribe(*channels)
+                except Exception:  # noqa: BLE001
+                    # The connection is broken, and the listener's own read ends it.
+                    return
 
     async def until_live(self) -> None:
         await self.live.wait()
@@ -326,7 +371,9 @@ class _Listener:
         await self._subscribe(channels, confirmed)
 
     async def _subscribe(self, channels: list[str], confirmed: Callable[[asyncio.Event], Awaitable[None]]) -> None:
-        async with self.sending:
+        await self.sending.acquire()
+        unconfirmed: asyncio.Event | None = None
+        try:
             self._raise_if_stopped()
             new = [channel for channel in channels if channel not in self.subscribed]
             # The bus queues all of one command's confirmations before it sends the first,
@@ -337,7 +384,27 @@ class _Listener:
                 for channel in batch:
                     self.waiting.setdefault(channel, []).append((left, done))
                 await self.pubsub.subscribe(*batch)
-                await confirmed(done)
+                try:
+                    await confirmed(done)
+                except asyncio.CancelledError:
+                    unconfirmed = done
+                    raise
+        finally:
+            if unconfirmed is None or unconfirmed.is_set():
+                self.sending.release()
+            else:
+                self._release_once(unconfirmed)
+
+    def _release_once(self, done: asyncio.Event) -> None:
+        # A batch sent and cancelled holds `sending` until the bus confirms it, or the listener
+        # stops, so no UNSUBSCRIBE overtakes it. A cancel during the send disconnects instead.
+        async def release() -> None:
+            await done.wait()
+            self.sending.release()
+
+        task = self.loop.create_task(release())
+        self.releasing.add(task)
+        task.add_done_callback(self.releasing.discard)
 
     def _raise_if_stopped(self) -> None:
         if self.stopped:
