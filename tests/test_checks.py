@@ -2,6 +2,7 @@
 
 import ast
 import re
+import sys
 from collections.abc import Iterator
 from io import StringIO
 from pathlib import Path
@@ -172,6 +173,47 @@ def test_e002_reports_a_backend_that_does_not_import(backend: str) -> None:
     "backend", ["django_live_fragments.backends.memory.MemoryBackend", "tests.backends.RecordingBackend"]
 )
 def test_e002_accepts_an_importable_backend(backend: str) -> None:
+    with override_settings(LIVE_FRAGMENTS={"BACKEND": backend}):
+        assert "django_live_fragments.E002" not in _ids(deploy=True)
+
+
+PUBSUB = "django_live_fragments.backends.pubsub.PubSubBackend"
+
+
+def _missing(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    # A None in sys.modules makes `import name` raise ImportError, as for a library not installed.
+    for name in names:
+        for module in [m for m in sys.modules if m == name or m.startswith(f"{name}.")]:
+            monkeypatch.delitem(sys.modules, module)
+        monkeypatch.setitem(sys.modules, name, None)
+
+
+def test_e002_reports_pubsub_without_a_client_library(monkeypatch: pytest.MonkeyPatch) -> None:
+    _missing(monkeypatch, "valkey", "redis")
+    with override_settings(LIVE_FRAGMENTS={"BACKEND": PUBSUB}):
+        message = _only("django_live_fragments.E002")
+
+    assert message.level == checks.ERROR
+    assert message.msg.startswith(f"LIVE_FRAGMENTS['BACKEND'] is {PUBSUB!r}")
+    assert "django-htmx-live-fragments[valkey]" in message.msg
+
+
+@pytest.mark.parametrize("library", ["redis", "valkey"])
+def test_e002_names_the_forced_librarys_extra(monkeypatch: pytest.MonkeyPatch, library: str) -> None:
+    from tests.pubsub_backends import FORCED
+
+    # The other library stays installed: the check picks the client as the backend does.
+    _missing(monkeypatch, library)
+    with override_settings(LIVE_FRAGMENTS={"BACKEND": FORCED[library]}):
+        message = _only("django_live_fragments.E002")
+
+    assert f"django-htmx-live-fragments[{library}]" in message.msg
+
+
+@pytest.mark.parametrize(
+    "backend", [PUBSUB, "tests.pubsub_backends.RedisPubSubBackend", "tests.pubsub_backends.ValkeyPubSubBackend"]
+)
+def test_e002_passes_for_pubsub_with_its_library(backend: str) -> None:
     with override_settings(LIVE_FRAGMENTS={"BACKEND": backend}):
         assert "django_live_fragments.E002" not in _ids(deploy=True)
 

@@ -7,7 +7,6 @@ import inspect
 import pkgutil
 import re
 from dataclasses import fields
-from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
@@ -27,7 +26,6 @@ INDEX = Path(__file__).resolve().parent.parent / "docs" / "spec" / "index.md"
 
 # Public names the spec lists that a later phase ships; each PR that adds one removes it here.
 TAGS_TO_COME = {"live_fragments_js"}  # with the client, phase 4
-PUBSUB_BACKEND = "django_live_fragments.backends.pubsub.PubSubBackend"  # phase 3
 
 
 def _budget_names() -> set[str]:
@@ -115,11 +113,14 @@ def test_the_public_names_import_from_where_the_spec_says() -> None:
 
     using = inspect.signature(refresh).parameters["using"]
     memory = import_string("django_live_fragments.backends.memory.MemoryBackend")
+    pubsub = import_string("django_live_fragments.backends.pubsub.PubSubBackend")
 
     assert inspect.isclass(LiveFragment)
     assert using.default is None
     assert inspect.isfunction(LiveFragment.version)
     assert issubclass(memory, Backend)
+    assert issubclass(pubsub, Backend)
+    assert pubsub.client_library is None
     assert inspect.isclass(Subscription)
     assert callable(isolated_registry)
     assert apps.get_app_config("django_live_fragments").name == "django_live_fragments"
@@ -136,4 +137,3 @@ def test_the_template_library_loads_by_its_name() -> None:
 def test_the_names_still_to_come_are_absent() -> None:
     # Each fails once its name ships, so the PR that ships it moves it into the tests above.
     assert "live_fragments_js" not in register.tags
-    assert find_spec(PUBSUB_BACKEND.rpartition(".")[0]) is None

@@ -30,6 +30,9 @@ dynamic = [ "version" ]
 dependencies = [
   "django>=5.2",
 ]
+# PubSubBackend's client library, one of the two; the floors are the versions CI tests.
+optional-dependencies.redis = [ "redis>=8.1" ]
+optional-dependencies.valkey = [ "valkey>=6.2" ]
 urls.Changelog = "https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/CHANGELOG.md"
 urls.Homepage = "https://github.com/Schulzjo/django-htmx-live-fragments"
 urls.Issues = "https://github.com/Schulzjo/django-htmx-live-fragments/issues"

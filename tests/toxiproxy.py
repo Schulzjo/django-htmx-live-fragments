@@ -96,6 +96,10 @@ class Proxy:
         """Every reply is held for `milliseconds`."""
         self._add("latency", "latency", "downstream", latency=milliseconds, jitter=0)
 
+    def slice(self, size: int, milliseconds: int) -> None:
+        """What the server sends arrives in pieces of `size` bytes, `milliseconds` apart."""
+        self._add("slicer", "slicer", "downstream", average_size=size, size_variation=0, delay=milliseconds * 1000)
+
     def down(self) -> None:
         """Every connection is closed, and a new one ends before it is answered."""
         self.api.request("POST", f"/proxies/{self.name}", {"enabled": False})

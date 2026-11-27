@@ -1,9 +1,9 @@
 """The package imports Django, the standard library and itself — nothing else.
 
 Every dependency is one more thing each user must install and keep compatible. `asgiref`
-counts as Django: Django depends on it, pins it, and documents `sync_to_async` there. When a
-backend gains an optional client library (valkey, redis), it is allowed here for that one
-module and no other.
+counts as Django: Django depends on it, pins it, and documents `sync_to_async` there. The
+optional client libraries (valkey, redis) are allowed in `backends/pubsub.py` and no other
+module.
 
 `LIVE_FRAGMENTS` is read in `conf.py` and nowhere else, so its defaults and checks apply to
 every reader (docs/spec/settings.md#settings).
@@ -20,6 +20,8 @@ import django_live_fragments
 
 PACKAGE_ROOT = Path(django_live_fragments.__file__).parent
 ALLOWED_TOP_LEVEL = {"django", "asgiref", "django_live_fragments", *sys.stdlib_module_names}
+CLIENT_LIBRARIES = {"valkey", "redis"}
+CLIENT_LIBRARY_MODULE = Path("backends", "pubsub.py")
 
 
 def _absolute_imports(path: Path) -> Iterator[tuple[int, str]]:
@@ -32,15 +34,31 @@ def _absolute_imports(path: Path) -> Iterator[tuple[int, str]]:
             yield node.lineno, node.module
 
 
+def _a_client_library_in_its_module(path: Path, module: str) -> bool:
+    return module.partition(".")[0] in CLIENT_LIBRARIES and path.relative_to(PACKAGE_ROOT) == CLIENT_LIBRARY_MODULE
+
+
 def test_the_package_imports_only_django_and_the_standard_library() -> None:
     offenders = [
         f"{path.relative_to(PACKAGE_ROOT.parent)}:{lineno} imports {module}"
         for path in sorted(PACKAGE_ROOT.rglob("*.py"))
         for lineno, module in _absolute_imports(path)
-        if module.partition(".")[0] not in ALLOWED_TOP_LEVEL
+        if module.partition(".")[0] not in ALLOWED_TOP_LEVEL and not _a_client_library_in_its_module(path, module)
     ]
 
     assert offenders == []
+
+
+def test_the_client_libraries_are_imported_by_pubsub_only() -> None:
+    # The allowance above is for the one module that needs them; that module does use it.
+    importers = {
+        str(path.relative_to(PACKAGE_ROOT))
+        for path in sorted(PACKAGE_ROOT.rglob("*.py"))
+        for _, module in _absolute_imports(path)
+        if module.partition(".")[0] in CLIENT_LIBRARIES
+    }
+
+    assert importers == {str(CLIENT_LIBRARY_MODULE)}
 
 
 def _live_fragments_reads(path: Path) -> Iterator[str]:

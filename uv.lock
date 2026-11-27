@@ -249,6 +249,14 @@ dependencies = [
     { name = "django" },
 ]
 
+[package.optional-dependencies]
+redis = [
+    { name = "redis" },
+]
+valkey = [
+    { name = "valkey" },
+]
+
 [package.dev-dependencies]
 browser = [
     { name = "pytest-playwright" },
@@ -285,7 +293,12 @@ test = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "django", specifier = ">=5.2" }]
+requires-dist = [
+    { name = "django", specifier = ">=5.2" },
+    { name = "redis", marker = "extra == 'redis'", specifier = ">=8.1" },
+    { name = "valkey", marker = "extra == 'valkey'", specifier = ">=6.2" },
+]
+provides-extras = ["redis", "valkey"]
 
 [package.metadata.requires-dev]
 browser = [
