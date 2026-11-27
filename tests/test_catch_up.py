@@ -7,14 +7,19 @@ docs/spec/wire-format.md#time. Times are in milliseconds. The fragments touch no
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import gc
 import json
 import math
 import re
+import threading
+import time
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from typing import Any
 
 import pytest
+from django.core.signals import request_finished
 from django.test import AsyncClient
 from django.test import RequestFactory
 from django.test import override_settings
@@ -356,12 +361,56 @@ async def faulty_connect(
         assert isinstance(backend, ConnectFaultBackend)
         loop = asyncio.get_running_loop()
         started = loop.time()
-        async with asyncio.timeout(5):
-            response = await AsyncClient().get(f"{URL}?f=cu.a&since={now_ms()}")
+        backend.marks.append(("request", started))
+        with _marked_way_back(monkeypatch, backend):
+            async with asyncio.timeout(5):
+                response = await AsyncClient().get(f"{URL}?f=cu.a&since={now_ms()}")
         took = loop.time() - started
+        backend.marks.append(("response", loop.time()))
     if response.status_code == HTTPStatus.OK:
         await StreamReader(response).close()
     return response.status_code, took, backend
+
+
+@contextlib.contextmanager
+def _marked_way_back(monkeypatch: pytest.MonkeyPatch, backend: ConnectFaultBackend) -> Iterator[None]:
+    """Marks for what follows the bus steps: `connect` returning, the client closing the response, and gc."""
+    connect = stream.connect
+
+    async def marked_connect(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await connect(*args, **kwargs)
+        finally:
+            backend.marks.append(("connect returned", time.monotonic()))
+
+    def finished(**_: object) -> None:
+        # The test client closes an ordinary response in a thread of the loop's default executor.
+        backend.marks.append((f"request_finished in {threading.current_thread().name}", time.monotonic()))
+
+    collecting: list[float] = []
+
+    def collected(phase: str, info: dict[str, int]) -> None:
+        if phase == "start":
+            collecting[:] = [time.monotonic()]
+        elif collecting:
+            took = (time.monotonic() - collecting[0]) * 1000
+            backend.marks.append((f"gc{info['generation']} of {took:.1f} ms began", collecting[0]))
+
+    monkeypatch.setattr(stream, "connect", marked_connect)
+    request_finished.connect(finished, weak=False)
+    gc.callbacks.append(collected)
+    try:
+        yield
+    finally:
+        request_finished.disconnect(finished)
+        gc.callbacks.remove(collected)
+
+
+def timeline(backend: ConnectFaultBackend) -> str:
+    """The connect's marks in ms from the request, so that a slow run says where its time went."""
+    marks = sorted(backend.marks, key=lambda mark: mark[1])
+    start = next(at for what, at in marks if what == "request")
+    return ", ".join(f"{what} {(at - start) * 1000:.0f}" for what, at in marks)
 
 
 @pytest.mark.spec(VIEW)
@@ -382,7 +431,7 @@ async def test_503_when_the_connect_takes_longer_than_connect_timeout(
     status, took, backend = await faulty_connect(monkeypatch, delays, set())
 
     assert status == HTTPStatus.SERVICE_UNAVAILABLE
-    assert took < 1
+    assert took < 1, f"the connect's timeline in ms: {timeline(backend)}"
     assert all(backend.closed(subscription) for subscription in backend.subscriptions)
     assert len(backend.subscriptions) == (0 if "subscribe" in delays and math.isinf(delays["subscribe"]) else 1)
 
