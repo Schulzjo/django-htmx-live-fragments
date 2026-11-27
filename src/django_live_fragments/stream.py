@@ -10,11 +10,13 @@ import asyncio
 import contextlib
 import inspect
 import json
+import logging
 import random
 import re
 import time
 import weakref
 from dataclasses import dataclass
+from dataclasses import field
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -40,6 +42,8 @@ if TYPE_CHECKING:
     from django_live_fragments.backends.base import Subscription
     from django_live_fragments.fragments import LiveFragment
 
+logger = logging.getLogger("django_live_fragments")
+
 SINCE_FORMAT = re.compile(r"[0-9]{1,15}")
 # EventSource's reconnect delay, randomised so that a worker's streams don't all return at once.
 RETRY_MS = (1_000, 10_000)
@@ -57,10 +61,10 @@ def parse_since(value: str | None) -> int | None:
 async def connect(request: HttpRequest, refs: list[str], since: int | None) -> StreamingHttpResponse | HttpResponse:
     """The stream for `refs`, subscribed to their topics before it is returned; 503 if the bus fails it."""
     # request.user loads the session lazily, which async code may not do.
-    refs_by_topic = await sync_to_async(_refs_by_topic)(request, refs)
+    resolved = await sync_to_async(_resolve_refs)(request, refs)
     heartbeat = conf.live_settings().HEARTBEAT_SECONDS
     backend = get_backend()
-    topics = list(refs_by_topic)
+    topics = list(resolved.refs_by_topic)
     subscription = None
     try:
         # Subscribed before the read: the publisher records a time before it publishes, so
@@ -79,7 +83,7 @@ async def connect(request: HttpRequest, refs: list[str], since: int | None) -> S
         raise
     catch_up = _catch_up(topics, since, published, gap)
     # Nothing awaits from here to the body's `try`, so nothing can end the connect between them.
-    body = _frames(_Live(subscription, backend, refs_by_topic, heartbeat, confirmed), since, catch_up)
+    body = _frames(_Live(subscription, backend, resolved, heartbeat, confirmed), since, catch_up)
     response = StreamingHttpResponse(body, content_type="text/event-stream")
     # A client that leaves while middleware's response phase runs, or middleware that raises
     # there, makes Django drop the response without starting the body or closing it.
@@ -125,8 +129,19 @@ def _close_if_unstarted(
         loop.call_soon_threadsafe(close)
 
 
-def _refs_by_topic(request: HttpRequest, refs: list[str]) -> dict[str, list[str]]:
-    """Each topic of the refs the request may see, and those refs, in the order sent.
+@dataclass
+class _Resolved:
+    """What a connect's refs come to: each topic and its refs, and the refs left unsubscribed."""
+
+    refs_by_topic: dict[str, list[str]] = field(default_factory=dict)
+    # An unknown name, a malformed key or allowed() false: outside what the stream's ids claim.
+    skipped: list[str] = field(default_factory=list)
+    # The fragment's code raised, or refresh_on() returned no list or tuple of strings.
+    failed: list[str] = field(default_factory=list)
+
+
+def _resolve_refs(request: HttpRequest, refs: list[str]) -> _Resolved:
+    """The refs the request may see by topic, in the order sent, and those skipped or failed.
 
     Closes the database connections it opened: an open stream holds none.
     """
@@ -136,18 +151,45 @@ def _refs_by_topic(request: HttpRequest, refs: list[str]) -> dict[str, list[str]
         connections.close_all()
 
 
-def _resolve(request: HttpRequest, refs: list[str]) -> dict[str, list[str]]:
-    refs_by_topic: dict[str, list[str]] = {}
+def _resolve(request: HttpRequest, refs: list[str]) -> _Resolved:
+    resolved = _Resolved()
     for ref in dict.fromkeys(refs):
-        fragment = _build(request, ref)
-        # A skipped ref is subscribed to nothing, so a forged list can only shrink the subscription.
-        if fragment is None or not fragment.allowed():
+        try:
+            fragment = _build(request, ref)
+            # A skipped ref is subscribed to nothing, so a forged list can only shrink the subscription.
+            if fragment is None or not fragment.allowed():
+                resolved.skipped.append(ref)
+                continue
+            topics = fragment.refresh_on()
+        except Exception:
+            # Maybe a passing database error: the client fetches the ref, then retries it.
+            logger.exception("Live fragment ref %r raised at connect, and is not subscribed.", ref)
+            resolved.failed.append(ref)
             continue
-        for topic in fragment.refresh_on():
-            named = refs_by_topic.setdefault(topic, [])
+        # A bare string would subscribe its characters.
+        if not isinstance(topics, list | tuple) or not all(isinstance(topic, str) for topic in topics):
+            logger.error(
+                "%s.refresh_on() returned %s, not a list or tuple of strings: ref %r is not subscribed.",
+                fragment.name,
+                _type_of(topics),
+                ref,
+            )
+            resolved.failed.append(ref)
+            continue
+        for topic in topics:
+            named = resolved.refs_by_topic.setdefault(topic, [])
             if ref not in named:
                 named.append(ref)
-    return refs_by_topic
+    return resolved
+
+
+def _type_of(value: object) -> str:
+    """The type of `value`, and of the items that make a list or tuple wrong."""
+    name = type(value).__name__
+    if not isinstance(value, list | tuple):
+        return name
+    wrong = dict.fromkeys(type(item).__name__ for item in value if not isinstance(item, str))
+    return f"{name} of {', '.join(wrong)}"
 
 
 def _build(request: HttpRequest, ref: str) -> LiveFragment | None:
@@ -170,16 +212,32 @@ class _Live:
 
     subscription: Subscription
     backend: Backend
-    refs_by_topic: dict[str, list[str]]
+    resolved: _Resolved
     heartbeat: float
     # The backend's confirmed time, taken when the subscription went live.
     confirmed: int
 
+    @property
+    def refs_by_topic(self) -> dict[str, list[str]]:
+        return self.resolved.refs_by_topic
+
     def confirm(self) -> int:
-        """The id of the next frame: a new confirmed time only while no topic waits in the queue."""
-        if self.subscription.queue.empty():
+        """The id of the next frame: a new confirmed time only while no topic waits in the queue.
+
+        While a ref is unsubscribed because it raised, the id holds at the connect's.
+        """
+        if self.subscription.queue.empty() and not self.resolved.failed:
             self.confirmed = self.backend.confirmed_time()
         return self.confirmed
+
+    def warning_frame(self) -> bytes | None:
+        """`event: warning` naming the refs left unsubscribed, or `None` when there are none.
+
+        It has no id: it comes before the catch-up frame, so an id could claim what that hasn't delivered.
+        """
+        warning = {"failed_refs": self.resolved.failed, "skipped_refs": self.resolved.skipped}
+        reported = {key: refs for key, refs in warning.items() if refs}
+        return _frame("warning", None, json.dumps(reported)) if reported else None
 
     def catch_up_frame(self, catch_up: list[str] | None, early: list[str | object]) -> bytes | None:
         """`refresh-all`, the catch-up `refresh` frame, or `None` when it would name no ref.
@@ -188,7 +246,9 @@ class _Live:
         """
         if catch_up is None or REFRESH_ALL in early:
             return _frame("refresh-all", self.confirm())
-        refs = _refs_of(self.refs_by_topic, [*catch_up, *early])
+        # The skipped and failed refs too, so the client fetches each through the refresh view.
+        published = _refs_of(self.refs_by_topic, [*catch_up, *early])
+        refs = list(dict.fromkeys([*published, *self.resolved.skipped, *self.resolved.failed]))
         return _frame("refresh", self.confirm(), json.dumps(refs)) if refs else None
 
     def live_frame(self, item: str | object | None) -> bytes | None:
@@ -216,6 +276,9 @@ async def _frames(live: _Live, since: int | None, catch_up: list[str] | None) ->
             early.append(queue.get_nowait())
         if CLOSED in early:
             return
+        # Before the catch-up frame, so the client knows which refs are unsubscribed before it fetches them.
+        if (warning := live.warning_frame()) is not None:
+            yield warning
         if (frame := live.catch_up_frame(catch_up, early)) is not None:
             yield frame
         while True:
@@ -239,8 +302,9 @@ def _refs_of(refs_by_topic: dict[str, list[str]], topics: Iterable[object]) -> l
     )
 
 
-def _frame(event: str, id_: int, data: str = "", retry: int | None = None) -> bytes:
+def _frame(event: str, id_: int | None, data: str = "", retry: int | None = None) -> bytes:
     # SSE dispatches no event without a data line, so every frame has one, empty or not.
     lines = [] if retry is None else [f"retry: {retry}"]
-    lines += [f"id: {id_}", f"event: {event}", f"data: {data}" if data else "data:"]
+    lines += [] if id_ is None else [f"id: {id_}"]
+    lines += [f"event: {event}", f"data: {data}" if data else "data:"]
     return ("\n".join(lines) + "\n\n").encode()

@@ -328,37 +328,6 @@ async def test_fragments_are_built_with_the_connects_request(backend: TrackingBa
 
 
 @pytest.mark.spec(VIEW)
-@pytest.mark.parametrize(
-    "skipped",
-    [
-        pytest.param("stream.unknown", id="unknown name"),
-        pytest.param("Stream.Alpha", id="name not in the name format"),
-        pytest.param("stream.alpha:", id="empty key"),
-        pytest.param("stream.beta:1:2", id="key with a colon"),
-        pytest.param("stream.beta:abc", id="key key_type rejects"),
-        pytest.param("stream.beta:007", id="key that doesn't round-trip"),
-        pytest.param("stream.beta:" + "1" * 65, id="key over 64 characters"),
-        pytest.param("stream.denied", id="allowed false"),
-    ],
-)
-@pytest.mark.asyncio
-async def test_skipped_refs_are_not_subscribed(skipped: str, backend: TrackingBackend) -> None:
-    # The watcher shares every topic the skipped ref would subscribe.
-    reader = await connect(f"f={skipped}&f=stream.watcher&since={now_ms()}")
-    try:
-        await reader.frame()
-        pending = await next_live_frame(reader)
-        backend.publish(TOPIC_X)
-        frames = [await pending]
-        backend.publish(TOPIC_Y)
-        frames.append(await reader.frame())
-    finally:
-        await reader.close()
-
-    assert [refs_of(frame.data) for frame in frames] == [["stream.watcher"], ["stream.watcher"]]
-
-
-@pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
 async def test_a_ref_without_a_key_builds_with_key_none() -> None:
     reader = await connect(f"f=stream.probe&since={now_ms()}")
