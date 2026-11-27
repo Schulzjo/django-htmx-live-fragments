@@ -5,12 +5,17 @@ import math
 import threading
 import time
 from collections import defaultdict
+from typing import TYPE_CHECKING
 from typing import ClassVar
 
 from django_live_fragments.backends import memory
+from django_live_fragments.backends.base import REFRESH_ALL
 from django_live_fragments.backends.base import Backend
 from django_live_fragments.backends.base import Subscription
 from django_live_fragments.backends.memory import MemoryBackend
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class RecordingBackend(MemoryBackend):
@@ -94,6 +99,53 @@ class TrackingBackend(MemoryBackend):
 
     def closed(self, subscription: Subscription) -> bool:
         return self.closes[id(subscription)] > 0
+
+
+class InterleavingBackend(RecordingBackend, TrackingBackend):
+    """A `TrackingBackend` that lists every topic published, and runs what a test arms inside a connect.
+
+    `armed` maps a connect step (`subscribe`, `last_published`, `last_gap`) to a call made
+    once that step has returned, the next time a connect reaches it.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.armed: dict[str, Callable[[], None]] = {}
+
+    def _after(self, step: str) -> None:
+        if (action := self.armed.pop(step, None)) is not None:
+            action()
+
+    async def subscribe(self, topics: list[str]) -> Subscription:
+        subscription = await super().subscribe(topics)
+        self._after("subscribe")
+        return subscription
+
+    async def last_published(self, topics: list[str]) -> dict[str, int]:
+        found = await super().last_published(topics)
+        self._after("last_published")
+        return found
+
+    async def last_gap(self) -> int | None:
+        gap = await super().last_gap()
+        self._after("last_gap")
+        return gap
+
+
+def restart_listener(backend: TrackingBackend) -> int:
+    """`REFRESH_ALL` into every open subscription, on its event loop; returns how many.
+
+    What a bus listener does once it has subscribed every topic again after a reconnect
+    (docs/spec/backends.md#the-two-backends): `MemoryBackend` has no listener to restart.
+    """
+    restarted = 0
+    for subscription in backend.subscriptions:
+        if backend.closed(subscription):
+            continue
+        assert isinstance(subscription, memory._MemorySubscription)  # noqa: SLF001
+        subscription.loop.call_soon_threadsafe(subscription._put, REFRESH_ALL)  # noqa: SLF001
+        restarted += 1
+    return restarted
 
 
 class FailingClockBackend(TrackingBackend):
