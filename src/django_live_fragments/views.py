@@ -78,4 +78,5 @@ async def stream_view(request: HttpRequest) -> StreamingHttpResponse | HttpRespo
     # EventSource's retries repeat the URL and add the header, so the header is newer.
     last_event_id = request.headers.get("Last-Event-ID")
     since = request.GET.get("since") if last_event_id is None else last_event_id
-    return await stream.connect(request, refs, stream.parse_since(since))
+    dropped = stream.parse_dropped(request.GET.get("dropped"))
+    return await stream.connect(request, refs, stream.parse_since(since), dropped)

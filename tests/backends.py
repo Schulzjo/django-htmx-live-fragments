@@ -70,16 +70,18 @@ class NotMemoryBackend(Backend):
 
 
 class TrackingBackend(MemoryBackend):
-    """A `MemoryBackend` that keeps each subscription it made and counts their `close()` calls."""
+    """A `MemoryBackend` that keeps each subscription it made, its topics, and counts their `close()` calls."""
 
     def __init__(self) -> None:
         super().__init__()
         self.subscriptions: list[Subscription] = []
+        self.subscribed: list[list[str]] = []
         self.closes: dict[int, int] = {}
 
     async def subscribe(self, topics: list[str]) -> Subscription:
         subscription = await super().subscribe(topics)
         self.subscriptions.append(subscription)
+        self.subscribed.append(list(topics))
         self.closes[id(subscription)] = 0
         close = subscription.close
 
