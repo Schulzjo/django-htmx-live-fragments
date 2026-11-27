@@ -94,8 +94,14 @@ jobs:
         image: valkey/valkey:8
         ports: ["16388:6379"]
         options: --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      # Reaches each server above by its name; tests/toxiproxy.py names the ports. Its image
+      # has no shell, which a service's `--health-cmd` needs: a step waits for it instead.
+      toxiproxy:
+        image: ghcr.io/shopify/toxiproxy:2.12.0
+        ports: ["18474:8474", "16400-16409:16400-16409"]
     env:
       LF_TEST_BUS_URLS: redis7=redis://127.0.0.1:16377/0,redis8=redis://127.0.0.1:16378/0,valkey8=redis://127.0.0.1:16388/0
+      LF_TEST_TOXIPROXY: http://127.0.0.1:18474
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -103,6 +109,8 @@ jobs:
           python-version: "3.14"
           enable-cache: true
       - run: uv sync --locked --no-default-groups --group test
+      - name: Wait for Toxiproxy
+        run: curl --silent --fail --retry 30 --retry-delay 1 --retry-all-errors "$LF_TEST_TOXIPROXY/version"
       # With CI set, a test that finds no server fails, never skips, and one test fails
       # unless LF_TEST_BUS_URLS names exactly the three servers above.
       - run: uv run --no-sync pytest -m bus --durations=10

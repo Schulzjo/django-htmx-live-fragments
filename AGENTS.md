@@ -18,8 +18,9 @@ uv run playwright install                # once: the browsers the browser tests 
 uv run pytest -m browser                 # the browser tests, in Chromium
 uv run pytest -m browser --browser firefox --browser webkit    # in the other engines
 uv run pytest -m browser tests/browser/test_harness.py         # one file: -m browser is always needed
-docker compose up -d --wait              # Redis 7, Redis 8 and Valkey 8, for the bus tests
+docker compose up -d --wait              # Redis 7, Redis 8, Valkey 8 and Toxiproxy, for the bus tests
 export LF_TEST_BUS_URLS=redis7=redis://127.0.0.1:16377/0,redis8=redis://127.0.0.1:16378/0,valkey8=redis://127.0.0.1:16388/0
+export LF_TEST_TOXIPROXY=http://127.0.0.1:18474
 uv run pytest -m bus                     # the bus tests; skipped while the variable is unset
 uv run ruff check . --fix                # lint, with fixes
 uv run ruff format .                     # format (also formats Python blocks in Markdown)
