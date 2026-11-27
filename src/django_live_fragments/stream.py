@@ -64,10 +64,31 @@ def parse_since(value: str | None) -> int | None:
     return int(value)
 
 
-async def connect(request: HttpRequest, refs: list[str], since: int | None) -> StreamingHttpResponse | HttpResponse:
-    """The stream for `refs`, subscribed to their topics before it is returned; 503 if the bus fails it."""
+def parse_dropped(value: str | None) -> int:
+    """The refs the client left out to fit the URL budget, in the format of `since`; 0 when malformed."""
+    if value is None or SINCE_FORMAT.fullmatch(value) is None:
+        return 0
+    return int(value)
+
+
+async def connect(
+    request: HttpRequest, refs: list[str], since: int | None, left_out: int
+) -> StreamingHttpResponse | HttpResponse:
+    """The stream for `refs`, subscribed to their topics before it is returned; 503 if the bus fails it.
+
+    `left_out` counts the refs the client left out of the URL (`dropped`); it is only logged.
+    """
     # request.user loads the session lazily, which async code may not do.
     resolved = await sync_to_async(_resolve_refs)(request, refs)
+    if resolved.dropped or left_out:
+        # A silently partial subscription would leave a fragment that renders and never updates.
+        logger.warning(
+            "A stream connect had more refs than it subscribes: %d over MAX_REFS (%d), "
+            "and %d the client left out to fit the URL budget.",
+            resolved.dropped,
+            conf.MAX_REFS,
+            left_out,
+        )
     settings = conf.live_settings()
     backend = get_backend()
     topics = list(resolved.refs_by_topic)
@@ -148,6 +169,8 @@ class _Resolved:
     skipped: list[str] = field(default_factory=list)
     # The fragment's code raised, or refresh_on() returned no list or tuple of strings.
     failed: list[str] = field(default_factory=list)
+    # The distinct refs over MAX_REFS, never built.
+    dropped: int = 0
 
 
 def _resolve_refs(request: HttpRequest, refs: list[str]) -> _Resolved:
@@ -163,7 +186,10 @@ def _resolve_refs(request: HttpRequest, refs: list[str]) -> _Resolved:
 
 def _resolve(request: HttpRequest, refs: list[str]) -> _Resolved:
     resolved = _Resolved()
-    for ref in dict.fromkeys(refs):
+    distinct = list(dict.fromkeys(refs))
+    # Before any ref is built: the cap bounds the work a connect does.
+    resolved.dropped = max(0, len(distinct) - conf.MAX_REFS)
+    for ref in distinct[: conf.MAX_REFS]:
         try:
             fragment = _build(request, ref)
             # A skipped ref is subscribed to nothing, so a forged list can only shrink the subscription.
@@ -248,8 +274,12 @@ class _Live:
 
         It has no id: it comes before the catch-up frame, so an id could claim what that hasn't delivered.
         """
-        warning = {"failed_refs": self.resolved.failed, "skipped_refs": self.resolved.skipped}
-        reported = {key: refs for key, refs in warning.items() if refs}
+        warning: dict[str, object] = {
+            "dropped_refs": self.resolved.dropped,
+            "failed_refs": self.resolved.failed,
+            "skipped_refs": self.resolved.skipped,
+        }
+        reported = {key: value for key, value in warning.items() if value}
         return _frame("warning", None, json.dumps(reported)) if reported else None
 
     def catch_up_frame(self, catch_up: list[str] | None, early: list[str | object]) -> bytes | None:
