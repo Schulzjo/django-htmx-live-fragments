@@ -156,6 +156,7 @@ def test_a_changed_live_fragments_is_read_again() -> None:
         ("QUEUE_SIZE", 1000),
         ("LIVENESS_INTERVAL", 10),
         ("RECONNECT_BACKOFF", (0.5, 5)),
+        ("SUBSCRIBE_BATCH", 10_000),
     ],
 )
 def test_module_constants_have_their_values(name: str, value: object) -> None:
@@ -188,6 +189,7 @@ CONSTANTS = [
     "QUEUE_SIZE",
     "LIVENESS_INTERVAL",
     "RECONNECT_BACKOFF",
+    "SUBSCRIBE_BATCH",
 ]
 
 

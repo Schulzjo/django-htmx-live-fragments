@@ -1,5 +1,8 @@
 """The package's own test project. Tests never import the example app."""
 
+import json
+import os
+
 SECRET_KEY = "tests-only-not-secret"  # noqa: S105
 DEBUG = False
 USE_TZ = True
@@ -58,3 +61,7 @@ LOGGING = {
     "handlers": {"stderr": {"class": "logging.StreamHandler"}},
     "loggers": {"django": {"handlers": ["stderr"], "level": "WARNING"}},
 }
+
+# A process a test starts, such as a management command, is pointed at a bus this way.
+if "LF_TEST_LIVE_FRAGMENTS" in os.environ:
+    LIVE_FRAGMENTS = json.loads(os.environ["LF_TEST_LIVE_FRAGMENTS"])

@@ -92,9 +92,9 @@ class Proxy:
         client sees the connection closed."""
         self._add("reset", "reset_peer", "upstream", timeout=0)
 
-    def latency(self, milliseconds: int) -> None:
-        """Every reply is held for `milliseconds`."""
-        self._add("latency", "latency", "downstream", latency=milliseconds, jitter=0)
+    def latency(self, milliseconds: int, stream: str = "downstream") -> None:
+        """Every reply is held for `milliseconds`, or with `stream="upstream"` every command."""
+        self._add(f"latency-{stream}", "latency", stream, latency=milliseconds, jitter=0)
 
     def slice(self, size: int, milliseconds: int) -> None:
         """What the server sends arrives in pieces of `size` bytes, `milliseconds` apart."""

@@ -24,6 +24,7 @@ QUEUE_SIZE = 1000
 LIVENESS_INTERVAL = 10.0
 # The first bound of the listener's random reconnect delay, and the most it doubles to.
 RECONNECT_BACKOFF = (0.5, 5.0)
+SUBSCRIBE_BATCH = 10_000
 
 
 @dataclass(frozen=True)
