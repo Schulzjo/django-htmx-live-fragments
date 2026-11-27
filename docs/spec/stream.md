@@ -72,8 +72,9 @@ refreshes they trigger.
   reading the catch-up times fail, or take longer than `CONNECT_TIMEOUT` together, because the bus is
   unreachable or stalled, the view answers 503 and the client reopens with its backoff
   ([client.md](client.md#reconnecting), "refused stream").
-- The loop is `await asyncio.wait_for(subscription.queue.get(), HEARTBEAT_SECONDS)`;
-  cancelling `queue.get()` is safe.
+- The loop is `await asyncio.wait_for(subscription.queue.get(), timeout)`, where the
+  timeout is `HEARTBEAT_SECONDS`, or less when the rotation or the stream's end comes
+  sooner; cancelling `queue.get()` is safe.
 - **Catch-up order:** subscribe first, then read the last-published times. The publisher
   records the time *before* it publishes ([wire-format.md](wire-format.md#frames)), so
   every publish is seen by the read, delivered live, or both; never neither.

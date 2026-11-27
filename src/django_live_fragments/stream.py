@@ -47,6 +47,12 @@ logger = logging.getLogger("django_live_fragments")
 SINCE_FORMAT = re.compile(r"[0-9]{1,15}")
 # EventSource's reconnect delay, randomised so that a worker's streams don't all return at once.
 RETRY_MS = (1_000, 10_000)
+# STREAM_MAX_AGE's spread, so that streams opened together don't rotate together.
+ROTATE_SPREAD = (0.8, 1.2)
+# Seconds a stream stays open after `rotate` for a client that hasn't closed it.
+ROTATE_GRACE = 10.0
+# What `_Live.next_item` returns when the rotation or the end is due, before any heartbeat.
+_DEADLINE = object()
 # The closes scheduled for subscriptions whose body never started, kept until they finish.
 _closing: set[asyncio.Task[None]] = set()
 
@@ -62,7 +68,7 @@ async def connect(request: HttpRequest, refs: list[str], since: int | None) -> S
     """The stream for `refs`, subscribed to their topics before it is returned; 503 if the bus fails it."""
     # request.user loads the session lazily, which async code may not do.
     resolved = await sync_to_async(_resolve_refs)(request, refs)
-    heartbeat = conf.live_settings().HEARTBEAT_SECONDS
+    settings = conf.live_settings()
     backend = get_backend()
     topics = list(resolved.refs_by_topic)
     subscription = None
@@ -81,9 +87,13 @@ async def connect(request: HttpRequest, refs: list[str], since: int | None) -> S
             # The bus is unreachable or stalled; the client reopens with its backoff.
             return HttpResponse(status=HTTPStatus.SERVICE_UNAVAILABLE)
         raise
+    # Counted from the subscription, so that the revocation bound covers its whole life.
+    rotate_at = asyncio.get_running_loop().time() + settings.STREAM_MAX_AGE * random.uniform(*ROTATE_SPREAD)  # noqa: S311
     catch_up = _catch_up(topics, since, published, gap)
     # Nothing awaits from here to the body's `try`, so nothing can end the connect between them.
-    body = _frames(_Live(subscription, backend, resolved, heartbeat, confirmed), since, catch_up)
+    body = _frames(
+        _Live(subscription, backend, resolved, settings.HEARTBEAT_SECONDS, confirmed, rotate_at), since, catch_up
+    )
     response = StreamingHttpResponse(body, content_type="text/event-stream")
     # A client that leaves while middleware's response phase runs, or middleware that raises
     # there, makes Django drop the response without starting the body or closing it.
@@ -216,6 +226,9 @@ class _Live:
     heartbeat: float
     # The backend's confirmed time, taken when the subscription went live.
     confirmed: int
+    # The event loop's times of the planned rotation, and of the end once `rotate` is sent.
+    rotate_at: float
+    end_at: float | None = None
 
     @property
     def refs_by_topic(self) -> dict[str, list[str]]:
@@ -251,6 +264,24 @@ class _Live:
         refs = list(dict.fromkeys([*published, *self.resolved.skipped, *self.resolved.failed]))
         return _frame("refresh", self.confirm(), json.dumps(refs)) if refs else None
 
+    def rotate_frame(self, now: float) -> bytes | None:
+        """`event: rotate` once its time has come, the first time only; it starts the grace."""
+        if self.end_at is not None or now < self.rotate_at:
+            return None
+        self.end_at = now + ROTATE_GRACE
+        return _frame("rotate", self.confirm())
+
+    def until_deadline(self, now: float) -> float:
+        """Seconds until the rotation, or until the end once `rotate` is sent."""
+        return (self.rotate_at if self.end_at is None else self.end_at) - now
+
+    async def next_item(self, until_deadline: float) -> str | object | None:
+        """The next queue item; `None` when a heartbeat is due, `_DEADLINE` when the rotation or the end is."""
+        try:
+            return await asyncio.wait_for(self.subscription.queue.get(), min(self.heartbeat, until_deadline))
+        except TimeoutError:
+            return _DEADLINE if until_deadline < self.heartbeat else None
+
     def live_frame(self, item: str | object | None) -> bytes | None:
         """The frame for a queue item, or a heartbeat for `None`; no frame for a topic naming no ref."""
         id_ = self.confirm()
@@ -281,15 +312,18 @@ async def _frames(live: _Live, since: int | None, catch_up: list[str] | None) ->
             yield warning
         if (frame := live.catch_up_frame(catch_up, early)) is not None:
             yield frame
+        loop = asyncio.get_running_loop()
         while True:
-            item: str | object | None
-            try:
-                item = await asyncio.wait_for(queue.get(), live.heartbeat)
-            except TimeoutError:
-                item = None
+            now = loop.time()
+            # Checked on every turn, so that a queue that never empties can't delay it.
+            if (rotate := live.rotate_frame(now)) is not None:
+                yield rotate
+            if (until_deadline := live.until_deadline(now)) <= 0:
+                return
+            item = await live.next_item(until_deadline)
             if item is CLOSED:
                 return
-            if (frame := live.live_frame(item)) is not None:
+            if item is not _DEADLINE and (frame := live.live_frame(item)) is not None:
                 yield frame
     finally:
         await live.subscription.close()
