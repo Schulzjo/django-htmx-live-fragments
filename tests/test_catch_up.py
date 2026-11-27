@@ -7,14 +7,18 @@ docs/spec/wire-format.md#time. Times are in milliseconds. The fragments touch no
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import math
 import re
+import threading
+import time
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from typing import Any
 
 import pytest
+from django.core.signals import request_finished
 from django.test import AsyncClient
 from django.test import RequestFactory
 from django.test import override_settings
@@ -355,15 +359,51 @@ async def faulty_connect(
         backend = get_backend()
         assert isinstance(backend, ConnectFaultBackend)
         loop = asyncio.get_running_loop()
+        _mark_the_way_back(monkeypatch, backend)
         started = loop.time()
-        async with asyncio.timeout(5):
-            response = await AsyncClient().get(f"{URL}?f=cu.a&since={now_ms()}")
+        try:
+            async with asyncio.timeout(5):
+                response = await AsyncClient().get(f"{URL}?f=cu.a&since={now_ms()}")
+        finally:
+            request_finished.disconnect(dispatch_uid=MARK_UID)
+            gc.callbacks[:] = [callback for callback in gc.callbacks if getattr(callback, "lf_mark", False) is False]
         took = loop.time() - started
         backend.marks.append(("response", loop.time()))
         backend.marks.insert(0, ("request", started))
     if response.status_code == HTTPStatus.OK:
         await StreamReader(response).close()
     return response.status_code, took, backend
+
+
+# Diagnostics of this branch only: the marks after the timeout, on the way back to the test.
+MARK_UID = "lf-diagnostic-mark"
+
+
+def _mark_the_way_back(monkeypatch: pytest.MonkeyPatch, backend: ConnectFaultBackend) -> None:
+    connect = stream.connect
+
+    async def marked_connect(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await connect(*args, **kwargs)
+        finally:
+            backend.marks.append(("connect returned", time.monotonic()))
+
+    def finished(**_: object) -> None:
+        backend.marks.append((f"request_finished in {threading.current_thread().name}", time.monotonic()))
+
+    started: list[float] = []
+
+    def on_gc(phase: str, info: dict[str, int]) -> None:
+        if phase == "start":
+            started[:] = [time.monotonic()]
+        elif started:
+            took = (time.monotonic() - started[0]) * 1000
+            backend.marks.append((f"gc{info['generation']} of {took:.1f} ms began", started[0]))
+
+    on_gc.lf_mark = True  # type: ignore[attr-defined]
+    monkeypatch.setattr(stream, "connect", marked_connect)
+    request_finished.connect(finished, dispatch_uid=MARK_UID, weak=False)
+    gc.callbacks.append(on_gc)
 
 
 @pytest.mark.spec(VIEW)
@@ -384,7 +424,8 @@ async def test_503_when_the_connect_takes_longer_than_connect_timeout(
     status, took, backend = await faulty_connect(monkeypatch, delays, set())
 
     assert status == HTTPStatus.SERVICE_UNAVAILABLE
-    timeline = ", ".join(f"{what} {(at - backend.marks[0][1]) * 1000:.0f}" for what, at in backend.marks)
+    marks = sorted(backend.marks, key=lambda mark: mark[1])
+    timeline = ", ".join(f"{what} {(at - marks[0][1]) * 1000:.0f}" for what, at in marks)
     assert took < 1, f"timeline in ms: {timeline}"
     assert all(backend.closed(subscription) for subscription in backend.subscriptions)
     assert len(backend.subscriptions) == (0 if "subscribe" in delays and math.isinf(delays["subscribe"]) else 1)
