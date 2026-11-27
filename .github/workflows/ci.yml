@@ -3,7 +3,7 @@ name: ci
 on:
   push:
     # initial-implementation: until the first release candidate, 0.1.0 is built there.
-    branches: [main, initial-implementation]
+    branches: [main, initial-implementation, "ci/**"]
   pull_request:
 
 concurrency:
@@ -50,7 +50,13 @@ jobs:
       - run: uv pip install "django~=${{ matrix.django }}.0"
       - run: uv run --no-sync python -c "import django; print('Django', django.get_version())"
       # The ten slowest tests, so one creeping toward its timeout shows in every run.
-      - run: uv run --no-sync pytest --durations=10
+      # This branch only: the suite three times, each connect-timeout timeline kept.
+      - run: |
+          rc=0
+          for i in 1 2 3; do LF_TIMING_FILE=timing.txt uv run --no-sync pytest --durations=10 || rc=1; done
+          exit $rc
+      - if: always()
+        run: cat timing.txt
 
   browser:
     name: browser (${{ matrix.browser }})
