@@ -1,8 +1,13 @@
-"""Backends the publishing tests point `LIVE_FRAGMENTS["BACKEND"]` at."""
+"""Backends the tests point `LIVE_FRAGMENTS["BACKEND"]` at."""
 
+import asyncio
+import math
 import threading
 import time
+from collections import defaultdict
+from typing import ClassVar
 
+from django_live_fragments.backends import memory
 from django_live_fragments.backends.base import Backend
 from django_live_fragments.backends.base import Subscription
 from django_live_fragments.backends.memory import MemoryBackend
@@ -90,8 +95,94 @@ class TrackingBackend(MemoryBackend):
 
 
 class FailingClockBackend(TrackingBackend):
-    """A `TrackingBackend` whose `confirmed_time()` raises, as a broken backend might."""
+    """A `TrackingBackend` whose `confirmed_time()` raises after the connect, as a broken backend might."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.read_at_connect = False
 
     def confirmed_time(self) -> int:
+        if not self.read_at_connect:
+            self.read_at_connect = True
+            return super().confirmed_time()
         msg = "the clock is broken"
         raise BusError(msg)
+
+
+def publish_at(backend: MemoryBackend, topic: str, ms: int) -> None:
+    """Publish `topic` stamped `ms`, as a publisher whose clock read `ms` would."""
+    # The stamp is the publisher's clock, which MemoryBackend reads from its module.
+    real = memory._now_ms  # noqa: SLF001
+    memory._now_ms = lambda: ms  # noqa: SLF001
+    try:
+        backend.publish(topic)
+    finally:
+        memory._now_ms = real  # noqa: SLF001
+
+
+class ClockBackend(TrackingBackend):
+    """A `TrackingBackend` whose confirmed time and last bus gap the test sets; no gap at first."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.clock = 1
+        self.gap: int | None = None
+
+    def confirmed_time(self) -> int:
+        return self.clock
+
+    async def last_gap(self) -> int | None:
+        return self.gap
+
+
+class LateReadBackend(TrackingBackend):
+    """Publishes `LATE_TOPIC` just after reading the last-published times: a publish the read missed."""
+
+    async def last_published(self, topics: list[str]) -> dict[str, int]:
+        found = await super().last_published(topics)
+        self.publish(LATE_TOPIC)
+        return found
+
+
+LATE_TOPIC = "topic-late-77d0"
+
+
+class ConnectFaultBackend(TrackingBackend):
+    """A `TrackingBackend` whose connect steps stall or fail, as on a stalled or unreachable bus.
+
+    `delays` maps a step to the seconds it waits before running (`math.inf`: it never
+    returns), `raises` names the steps that raise; a test patches both on the class.
+    """
+
+    delays: ClassVar[dict[str, float]] = {}
+    raises: ClassVar[frozenset[str]] = frozenset()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[str] = []
+        # Each step's event is set when the step starts.
+        self.reached: defaultdict[str, asyncio.Event] = defaultdict(asyncio.Event)
+
+    async def _step(self, name: str) -> None:
+        self.calls.append(name)
+        self.reached[name].set()
+        delay = self.delays.get(name, 0)
+        if math.isinf(delay):
+            await asyncio.Event().wait()
+        elif delay:
+            await asyncio.sleep(delay)
+        if name in self.raises:
+            msg = f"{name} failed: the bus is down"
+            raise BusError(msg)
+
+    async def subscribe(self, topics: list[str]) -> Subscription:
+        await self._step("subscribe")
+        return await super().subscribe(topics)
+
+    async def last_published(self, topics: list[str]) -> dict[str, int]:
+        await self._step("last_published")
+        return await super().last_published(topics)
+
+    async def last_gap(self) -> int | None:
+        await self._step("last_gap")
+        return await super().last_gap()

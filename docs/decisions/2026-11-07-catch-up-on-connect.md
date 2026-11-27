@@ -20,8 +20,8 @@ replaced: after a refused handover, the reopen still resumes from the elements t
 handover was for, while a page whose fragments have all refreshed still rotates from the
 last id. The stream subscribes first, then reads the last-published times, and refreshes
 only the refs whose topics were published after `since` minus `CATCH_UP_MARGIN` (5 s).
-Anything uncertain (a listener reconnect, a `since` older than the TTL, or older than the
-last bus gap once `CATCH_UP_MARGIN` is subtracted, a queue overflow) falls back to
+Anything uncertain (a listener reconnect, a `since` older than the TTL or than the last
+bus gap once `CATCH_UP_MARGIN` is subtracted, a queue overflow) falls back to
 `refresh-all`. A listener that reconnects records the gap on the bus, so a stream
 that ended during the outage gets `refresh-all` on whichever worker it reconnects to.
 

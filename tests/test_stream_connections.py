@@ -35,6 +35,7 @@ from tests.backends import TrackingBackend
 from tests.sse import TIMEOUT
 from tests.sse import AsgiConnection
 from tests.sse import StreamReader
+from tests.sse import now_ms
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -135,7 +136,7 @@ async def test_atomic_requests(aliases: list[str], backend: TrackingBackend, mon
     for alias in aliases:
         monkeypatch.setitem(connections.settings[alias], "ATOMIC_REQUESTS", value=True)
 
-    response = await AsyncClient().get(f"{URL}?f=conn.user&since=1")
+    response = await AsyncClient().get(f"{URL}?f=conn.user&since={now_ms()}")
     assert response.status_code == HTTPStatus.OK
     reader = StreamReader(response)
     backend.publish(TOPIC)
@@ -172,7 +173,7 @@ async def test_the_sync_call_closes_its_connections(opened: Opened, monkeypatch:
     monkeypatch.setattr(ProbeMiddleware, "seen", [])
     monkeypatch.setattr(ProbeMiddleware, "opened", opened)
     opened.recording = True
-    connection = AsgiConnection(f"{URL}?f=conn.query&since=1")
+    connection = AsgiConnection(f"{URL}?f=conn.query&since={now_ms()}")
     with override_settings(MIDDLEWARE=[*settings.MIDDLEWARE, f"{THIS}.ProbeMiddleware"]):
         connection.start()
     try:
@@ -197,7 +198,7 @@ class OtherOpeningMiddleware(MiddlewareMixin):
 @pytest.mark.asyncio
 async def test_the_body_closes_the_connections_of_every_database(opened: Opened) -> None:
     opened.recording = True
-    connection = AsgiConnection(f"{URL}?f=conn.plain&since=1")
+    connection = AsgiConnection(f"{URL}?f=conn.plain&since={now_ms()}")
     with override_settings(MIDDLEWARE=[*settings.MIDDLEWARE, f"{THIS}.OtherOpeningMiddleware"]):
         connection.start()
         try:
@@ -223,7 +224,7 @@ async def test_no_held_connection(opened: Opened) -> None:
     session = await sync_to_async(log_in)()
     cookie = f"{settings.SESSION_COOKIE_NAME}={session}".encode()
     opened.recording = True
-    connection = AsgiConnection(f"{URL}?f=conn.user&since=1", headers=[(b"cookie", cookie)])
+    connection = AsgiConnection(f"{URL}?f=conn.user&since={now_ms()}", headers=[(b"cookie", cookie)])
     with override_settings(SESSION_SAVE_EVERY_REQUEST=True):
         connection.start()
         try:
@@ -250,7 +251,7 @@ async def test_no_held_connection(opened: Opened) -> None:
 async def test_login_required_middleware_doesnt_redirect_the_stream() -> None:
     middleware = [*settings.MIDDLEWARE, "django.contrib.auth.middleware.LoginRequiredMiddleware"]
     with override_settings(MIDDLEWARE=middleware):
-        response = await AsyncClient().get(f"{URL}?f=conn.plain&since=1")
+        response = await AsyncClient().get(f"{URL}?f=conn.plain&since={now_ms()}")
     assert response.status_code == HTTPStatus.OK, response.status_code
     reader = StreamReader(response)
     try:
@@ -332,7 +333,7 @@ def gate() -> Iterator[None]:
 async def test_the_subscription_is_closed_when_the_client_leaves_before_the_body(
     middleware: str, backend: TrackingBackend
 ) -> None:
-    connection = AsgiConnection(f"{URL}?f=conn.plain&since=1")
+    connection = AsgiConnection(f"{URL}?f=conn.plain&since={now_ms()}")
     with override_settings(MIDDLEWARE=[*settings.MIDDLEWARE, f"{THIS}.{middleware}"]):
         connection.start()
         await until(entered.is_set)
@@ -355,7 +356,7 @@ async def test_the_subscription_is_closed_when_middleware_replaces_the_response(
     # In debug mode asyncio refuses a call from another thread that isn't thread-safe;
     # otherwise the call is queued and the loop runs it whenever something else wakes it.
     asyncio.get_running_loop().set_debug(True)
-    connection = AsgiConnection(f"{URL}?f=conn.plain&since=1")
+    connection = AsgiConnection(f"{URL}?f=conn.plain&since={now_ms()}")
     with override_settings(MIDDLEWARE=[*settings.MIDDLEWARE, f"{THIS}.replacing_function_middleware"]):
         connection.start()
         body = await connection.message("http.response.body", 0)
@@ -383,7 +384,7 @@ async def test_the_subscription_is_closed_when_the_client_leaves_during_the_body
         close_all()
 
     monkeypatch.setattr(connections, "close_all", held_close_all)
-    connection = AsgiConnection(f"{URL}?f=conn.plain&since=1")
+    connection = AsgiConnection(f"{URL}?f=conn.plain&since={now_ms()}")
     connection.start()
     await until(entered.is_set)
     (subscription,) = backend.subscriptions
@@ -407,7 +408,7 @@ async def test_the_subscription_is_closed_when_middleware_raises_before_the_body
     # In debug mode asyncio refuses a call from another thread that isn't thread-safe;
     # otherwise the call is queued and the loop runs it whenever something else wakes it.
     asyncio.get_running_loop().set_debug(True)
-    connection = AsgiConnection(f"{URL}?f=conn.plain&since=1")
+    connection = AsgiConnection(f"{URL}?f=conn.plain&since={now_ms()}")
     with override_settings(MIDDLEWARE=[*settings.MIDDLEWARE, f"{THIS}.RaisingMiddleware"]):
         connection.start()
         start = await connection.message("http.response.start")
