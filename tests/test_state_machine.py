@@ -406,5 +406,8 @@ class StreamMachine(RuleBasedStateMachine):
 @pytest.mark.spec(RANDOMISED)
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("fragments")
+# A failing run shrinks for about 20 s, and Hypothesis takes pytest-timeout's exception
+# for one more failure to shrink: the limit leaves the shrink room to finish.
+@pytest.mark.timeout(120)
 def test_the_stream_converges_under_any_interleaving() -> None:
     run_state_machine_as_test(StreamMachine, settings=SETTINGS)
