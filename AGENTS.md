@@ -90,7 +90,10 @@ new, later-dated file that supersedes the old one.
    description lands in `main`'s history.
 4. **When you write or update a PR description, end it with your own `Co-Authored-By`
    trailer**, naming your actual model (`Co-Authored-By: <Model name> <noreply@…>`). The
-   template has no trailer on purpose. Several models on one PR each add a line.
+   template has no trailer on purpose. Several models on one PR each add a line. A PR
+   branch's commits carry no `Co-Authored-By`, whatever the harness suggests: the squash
+   merge takes the description as the message, and GitHub adds a second line for each
+   co-author it finds in the branch's commits.
 5. **Branches:** `feat/`, `fix/`, `docs/`, `chore/`, `ci/` plus a slug that names the
    content, not a phase number. `spike/` branches are never merged. PR titles are
    conventional commits (`feat: …`, `fix: …`, `feat!: …` for a breaking change).
@@ -220,6 +223,10 @@ in good faith, such as a check dropped, a step moved or a value read from the wr
 - **An order or a race:** hook the step the rule is about (slow it, or run the competing
   call from inside it). Slowing the step next to it doesn't widen the window, and a lock
   with two halves needs a mutant for each half.
+- **A time bound:** put the wrong answer far from the right one, then keep the bound
+  loose. To tell `CONNECT_TIMEOUT` (0.3 s) from `PUBLISH_TIMEOUT`, set `PUBLISH_TIMEOUT`
+  to 10 s and assert under 5 s, not under 1 s: a loaded CI runner stalls a request for a
+  second. Measure from the step the rule is about, not from the request.
 - **The scans in `tests/test_boundaries.py`** are tripwires for honest mistakes (an
   import, a direct read, a call in the wrong function), not proofs against deliberate
   evasion: don't extend them to `getattr` by string or aliases.

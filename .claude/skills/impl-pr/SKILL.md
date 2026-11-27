@@ -122,6 +122,11 @@ Implement until the planned tests pass, and nothing beyond the plan. While doing
   question with the spec edit that would pin it. If it comes up after the plan, make that
   spec edit with a test that pins the choice, and name it in the report and the PR
   description, where the maintainer accepts or reverses it.
+- **Everything this PR needs to merge goes on its branch**, never into a separate PR:
+  a spec sentence that implementing showed out of date (its own commit, once the code
+  exists; named in the report and the PR description), and a fix for any check that
+  fails, even in a test this PR didn't write. Don't offer a separate PR for either; the
+  maintainer asks for one if wanted.
 - **A test that needs more than the plan named** (a fixture, a test-project model) is
   fine; say which test needs it.
 - **Comments** follow AGENTS.md's conventions: a non-obvious present fact, no history.
@@ -190,7 +195,9 @@ doesn't"), never by how it was found: no review pass, no mutant, no session.
 
 Then commit, push and open the PR: running `/impl-pr` is the maintainer's request for that
 (AGENTS.md step 6), never for merging. The spec edit, if any, goes in the first commit;
-the commit message is the PR's title and description. Open it against
+the commit message is the PR's title and description without its `Co-Authored-By` line
+(AGENTS.md step 4: the squash merge would add a second one), and every later commit on the
+branch has none either. Open it against
 `initial-implementation` with the description's title and the rest as its body (`gh pr
 create --base initial-implementation --title … --body-file …`), and wait for CI (`gh pr
 checks --watch`). A failing check is fixed on the branch, section 5 rerun, and pushed; if
