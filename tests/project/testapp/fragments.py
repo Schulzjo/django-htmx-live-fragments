@@ -8,6 +8,7 @@ from django_live_fragments import LiveFragment
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
 from tests.project.testapp.models import rooms_for
+from tests.project.testapp.topics import note_topic
 
 
 class NoteFragment(LiveFragment):
@@ -17,6 +18,10 @@ class NoteFragment(LiveFragment):
 
     def allowed(self) -> bool:
         return self.note is not None
+
+    def refresh_on(self) -> list[str]:
+        # What `services.rename_note` publishes.
+        return [note_topic(self.key)]  # type: ignore[arg-type]
 
     def context(self) -> dict[str, Any]:
         return {"note": self.note}

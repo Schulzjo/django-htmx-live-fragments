@@ -108,7 +108,8 @@ jobs:
         with:
           python-version: "3.14"
           enable-cache: true
-      - run: uv sync --locked --no-default-groups --group test
+      # `browser` for uvicorn, which serves the test project's two workers (tests/workers.py).
+      - run: uv sync --locked --no-default-groups --group test --group browser
       - name: Wait for Toxiproxy
         run: curl --silent --fail --retry 30 --retry-delay 1 --retry-all-errors "$LF_TEST_TOXIPROXY/version"
       # With CI set, a test that finds no server fails, never skips, and one test fails

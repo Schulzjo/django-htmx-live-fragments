@@ -1,25 +1,30 @@
 """Reading server-sent events from a stream response (docs/spec/wire-format.md#frames).
 
 `parse` splits bytes into frames as EventSource does. `StreamReader` reads an open
-`AsyncClient` response frame by frame, and `AsgiConnection` drives Django's `ASGIHandler`
-as an ASGI server does, recording every message it sends.
+`AsyncClient` response frame by frame, `HttpStream` reads one from a real server over
+HTTP, and `AsgiConnection` drives Django's `ASGIHandler` as an ASGI server does, recording
+every message it sends.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import http.client
 import time
 from dataclasses import dataclass
 from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Self
+from urllib.parse import urlsplit
 
 from django.core.handlers.asgi import ASGIHandler
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from collections.abc import Mapping
+    from types import TracebackType
 
     from django.http.response import HttpResponseBase
 
@@ -124,6 +129,62 @@ class StreamReader:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
             await task
+
+
+class HttpStream:
+    """A stream response read frame by frame over a real HTTP connection, with the standard library."""
+
+    def __init__(self, url: str, headers: Mapping[str, str] | None = None, within: float = TIMEOUT) -> None:
+        parts = urlsplit(url)
+        self.connection = http.client.HTTPConnection(parts.hostname or "", parts.port, timeout=within)
+        try:
+            self.connection.request("GET", f"{parts.path}?{parts.query}", headers=dict(headers or {}))
+            self.response = self.connection.getresponse()
+        except BaseException:
+            self.connection.close()
+            raise
+        self.status = self.response.status
+        self._buffer = b""
+        self._blocks: list[bytes] = []
+
+    def frame(self, within: float = TIMEOUT) -> Frame:
+        """The next frame; `TimeoutError` if none comes `within` seconds, `EOFError` if the stream ends.
+
+        A timeout can stop inside a chunk, so it also closes the connection.
+        """
+        deadline = time.monotonic() + within
+        while not self._blocks:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or self.connection.sock is None:
+                self.close()
+                raise TimeoutError if remaining <= 0 else EOFError
+            self.connection.sock.settimeout(remaining)
+            try:
+                chunk = self.response.read1(65536)
+            except TimeoutError:
+                self.close()
+                raise
+            except (http.client.IncompleteRead, ConnectionError):
+                # A server that stops cuts the body short, or resets the connection.
+                self.close()
+                raise EOFError from None
+            if not chunk:
+                raise EOFError
+            blocks, self._buffer = split_frames(self._buffer + chunk)
+            self._blocks.extend(blocks)
+        return parse_frame(self._blocks.pop(0))
+
+    def close(self) -> None:
+        """Leave as a client does: the connection closes."""
+        self.connection.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, error: BaseException | None, traceback: TracebackType | None
+    ) -> None:
+        self.close()
 
 
 class AsgiConnection:

@@ -1,3 +1,5 @@
+from http import HTTPStatus
+
 from django.http import HttpRequest
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -24,6 +26,13 @@ def room_page_unscoped(request: HttpRequest, pk: int) -> HttpResponse:
     """The same page seeded from every room: the mistake security.md's attack table names."""
     room = get_object_or_404(Room, pk=pk)
     return render(request, "testapp/room_page.html", {"room": room})
+
+
+@require_POST
+def create_note(request: HttpRequest) -> HttpResponse:
+    """A new note with the pk given, answered with it: a test in another process makes its data here."""
+    note = Note.objects.create(pk=int(request.POST["pk"]), title=request.POST["title"])
+    return HttpResponse(str(note.pk), status=HTTPStatus.CREATED)
 
 
 @require_POST
