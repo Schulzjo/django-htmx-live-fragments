@@ -1,3 +1,4 @@
+import asyncio
 from http import HTTPStatus
 
 from django.http import HttpRequest
@@ -6,6 +7,7 @@ from django.shortcuts import get_object_or_404
 from django.shortcuts import render
 from django.views.decorators.http import require_POST
 
+from django_live_fragments.backends import get_backend
 from tests.project.testapp import services
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
@@ -39,3 +41,14 @@ def create_note(request: HttpRequest) -> HttpResponse:
 def rename_note(request: HttpRequest, pk: int) -> HttpResponse:
     services.rename_note(get_object_or_404(Note, pk=pk), request.POST["title"])
     return HttpResponse("renamed")
+
+
+@require_POST
+async def stop_listener(request: HttpRequest) -> HttpResponse:
+    """Cancels this worker's bus listener, as its event loop closing does; 404 if it has none."""
+    listener = getattr(get_backend(), "_listeners", {}).get(asyncio.get_running_loop())
+    if listener is None:
+        return HttpResponse(status=HTTPStatus.NOT_FOUND)
+    listener.task.cancel()
+    await asyncio.gather(listener.task, return_exceptions=True)
+    return HttpResponse("stopped")

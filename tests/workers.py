@@ -11,12 +11,19 @@ import signal
 import subprocess
 import sys
 import threading
+import time
+import uuid
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 from urllib.parse import urlsplit
 
+from tests.sse import HttpStream
+from tests.sse import now_ms
+
 if TYPE_CHECKING:
+    from tests.sse import Frame
     from tests.toxiproxy import Proxy
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,6 +31,8 @@ STARTUP_SECONDS = 15
 # Past uvicorn's graceful shutdown (serve.py), after which a worker is killed.
 STOP_SECONDS = 10
 REQUEST_SECONDS = 10
+# A frame that is due arrives in milliseconds; a loaded CI runner can take a second.
+FRAME_SECONDS = 5
 # A warning in the server is an error there too, and so a 500 with a traceback on stderr.
 # Django warns for every static file it streams under ASGI, which is how this project
 # serves them; nothing else is let through.
@@ -112,3 +121,62 @@ class Worker:
             return response.status, response.read().decode()
         finally:
             connection.close()
+
+
+def create_note(worker: Worker) -> int:
+    # Each test's database is new, so its first note would always be 1: a publish to that
+    # topic by the test before would reach this one's streams as their catch-up.
+    pk = uuid.uuid4().int % 2**62
+    status, body = worker.post("/notes/", {"pk": str(pk), "title": "first"})
+    assert (status, body) == (HTTPStatus.CREATED, str(pk))
+    return pk
+
+
+def rename(worker: Worker, pk: int) -> None:
+    status, body = worker.post(f"/notes/{pk}/rename/", {"title": uuid.uuid4().hex})
+    assert (status, body) == (HTTPStatus.OK, "renamed")
+
+
+def open_stream(worker: Worker, ref: str, since: int | None = None, last_event_id: int | None = None) -> HttpStream:
+    """A stream of `ref` on `worker`, once its first frame has come: once it is subscribed.
+
+    `since` is now unless given; `last_event_id` is sent as EventSource sends it on a retry.
+    """
+    headers = {} if last_event_id is None else {"Last-Event-ID": str(last_event_id)}
+    stream = HttpStream(f"{worker.url}/_live/stream/?f={ref}&since={now_ms() if since is None else since}", headers)
+    try:
+        assert stream.status == HTTPStatus.OK
+        assert stream.frame(within=FRAME_SECONDS).event == "heartbeat"
+    except BaseException:
+        stream.close()
+        raise
+    return stream
+
+
+def reopen(worker: Worker, ref: str, last_id: int, within: float) -> HttpStream:
+    """`open_stream` resuming from `last_id`, tried again while the worker answers 503, as
+    the client reopens a refused stream: a listener that is reconnecting refuses a connect."""
+    deadline = time.monotonic() + within
+    while True:
+        headers = {"Last-Event-ID": str(last_id)}
+        stream = HttpStream(f"{worker.url}/_live/stream/?f={ref}&since={last_id}", headers)
+        if stream.status != HTTPStatus.SERVICE_UNAVAILABLE or time.monotonic() > deadline:
+            break
+        stream.close()
+        time.sleep(0.2)
+    try:
+        assert stream.status == HTTPStatus.OK
+        assert stream.frame(within=FRAME_SECONDS).event == "heartbeat"
+    except BaseException:
+        stream.close()
+        raise
+    return stream
+
+
+def next_event(stream: HttpStream, within: float = FRAME_SECONDS) -> Frame:
+    """The next frame that isn't a heartbeat; `TimeoutError` if none comes within `within`."""
+    deadline = time.monotonic() + within
+    while True:
+        frame = stream.frame(within=max(deadline - time.monotonic(), 0.01))
+        if frame.event != "heartbeat":
+            return frame

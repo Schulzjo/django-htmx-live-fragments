@@ -21,6 +21,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import override_settings
 
 from django_live_fragments import conf
+from django_live_fragments.backends import pubsub
 from django_live_fragments.backends.pubsub import PubSubBackend
 from django_live_fragments.backends.pubsub import _Listener
 from tests.pubsub_backends import RedisPubSubBackend
@@ -362,9 +363,11 @@ def test_two_threads_never_take_the_same_idle_connection(monkeypatch: pytest.Mon
 @pytest.mark.asyncio
 async def test_the_subscription_connection_has_no_timeout_and_no_retries(library: str) -> None:
     # Options in the query string win over keyword arguments in both libraries' from_url.
-    # Nothing listens on port 1, so the listener stops at once.
+    # Nothing listens on port 1, so each connect fails at once, on a new PubSub.
     backend = _built(_forced(library), "redis://127.0.0.1:1/0?socket_timeout=5&retry_on_timeout=true")
     listener = _Listener(backend, asyncio.get_running_loop())
+    await asyncio.sleep(0.1)
+    listener.task.cancel()
     await asyncio.gather(listener.task, return_exceptions=True)
 
     connection = listener.pubsub.connection_pool.make_connection()
@@ -381,3 +384,57 @@ def test_the_extras_install_their_library() -> None:
         "valkey>=6.2; extra == 'valkey'",
         "redis>=8.1; extra == 'redis'",
     }
+
+
+# --- Reconnecting (docs/spec/backends.md#the-two-backends) ---
+
+
+@pytest.mark.spec("backends.md#the-two-backends")
+def test_the_reconnect_bound_doubles_to_its_cap() -> None:
+    bounds = [pubsub._reconnect_bound(attempt) for attempt in range(8)]  # noqa: SLF001
+
+    # The first attempt at once; then from RECONNECT_BACKOFF's first value, doubling to its cap.
+    assert bounds == [0, 0.5, 1, 2, 4, 5, 5, 5]
+    # A day's outage is tens of thousands of attempts.
+    assert pubsub._reconnect_bound(10_000) == conf.RECONNECT_BACKOFF[1]  # noqa: SLF001
+
+
+@pytest.mark.spec("backends.md#the-two-backends")
+def test_each_reconnect_delay_is_random_up_to_its_bound() -> None:
+    assert pubsub._reconnect_delay(0) == 0  # noqa: SLF001
+    delays = [pubsub._reconnect_delay(3) for _ in range(200)]  # noqa: SLF001
+
+    assert all(0 <= delay <= pubsub._reconnect_bound(3) for delay in delays)  # noqa: SLF001
+    # Up to the bound, not up to the one before it, and spread, not one value.
+    assert max(delays) > pubsub._reconnect_bound(2)  # noqa: SLF001
+    assert len(set(delays)) > len(delays) // 2
+
+
+@pytest.mark.spec("backends.md#the-two-backends")
+@pytest.mark.parametrize("library", LIBRARIES)
+@pytest.mark.asyncio
+async def test_the_listener_tries_again_at_once_then_after_growing_delays(
+    monkeypatch: pytest.MonkeyPatch, library: str
+) -> None:
+    # Nothing listens on port 1: every connect fails at once, and the listener goes on.
+    asked: list[int] = []
+
+    def delay(attempt: int) -> float:
+        asked.append(attempt)
+        return 0.01
+
+    monkeypatch.setattr(pubsub, "_reconnect_delay", delay)
+    backend = _built(_forced(library), "redis://127.0.0.1:1/0")
+
+    with pytest.raises(backend._library.ConnectionError):  # noqa: SLF001
+        await asyncio.wait_for(backend.subscribe(["a"]), 5)
+    wanted = [0, 1, 2, 3, 4]
+    deadline = time.monotonic() + 5
+    while len(asked) < len(wanted) and time.monotonic() < deadline:  # noqa: ASYNC110
+        await asyncio.sleep(0.01)
+
+    assert asked[: len(wanted)] == wanted
+    listener = backend._listeners[asyncio.get_running_loop()]  # noqa: SLF001
+    assert not listener.task.done()
+    listener.task.cancel()
+    await asyncio.gather(listener.task, return_exceptions=True)

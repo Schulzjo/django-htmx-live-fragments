@@ -183,7 +183,8 @@ def restart_bus(bus_url: str) -> Callable[[], None]:
             deadline = time.monotonic() + RESTART_SECONDS
             while True:
                 try:
-                    keys = client.dbsize()
+                    # A listener connected through the restart may already have written these.
+                    keys = set(client.keys()) - {b"lf:alive", b"lf:gap"}
                     break
                 except (redis.ConnectionError, redis.TimeoutError, redis.BusyLoadingError):
                     if time.monotonic() > deadline:
@@ -191,6 +192,22 @@ def restart_bus(bus_url: str) -> Callable[[], None]:
                     time.sleep(0.1)
         finally:
             client.close()
-        assert keys == 0, f"the bus server on port {port} restarted with {keys} keys"
+        assert not keys, f"the bus server on port {port} restarted with {len(keys)} keys"
 
     return restart
+
+
+@pytest.fixture(autouse=True)
+def _steady_bus(request: pytest.FixtureRequest) -> None:
+    """A test on a bus starts with `lf:alive` set and no `lf:gap`, as a bus is once its first
+    listener has connected, long after any outage. A gap the test before recorded, or a
+    marker that an emptied server lacks, would make the catch-up of every stream that
+    connects in the next CATCH_UP_MARGIN a `refresh-all` (docs/spec/stream.md#stream-lifecycle)."""
+    if "bus_url" not in request.fixturenames:
+        return
+    client = redis.Redis.from_url(request.getfixturevalue("bus_url"), socket_timeout=toxiproxy_api.SECONDS)
+    try:
+        client.set("lf:alive", 1)
+        client.delete("lf:gap")
+    finally:
+        client.close()
