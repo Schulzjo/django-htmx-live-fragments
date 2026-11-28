@@ -32,6 +32,7 @@ from django_live_fragments import conf
 from django_live_fragments.backends import get_backend
 from django_live_fragments.backends import pubsub
 from django_live_fragments.backends.base import CLOSED
+from django_live_fragments.backends.base import REFRESH_ALL
 from tests.pubsub_backends import FORCED
 from tests.sse import AsgiConnection
 from tests.sse import StreamReader
@@ -378,17 +379,25 @@ async def test_close_after_closed_opens_no_connection(
 @pytest.mark.spec(INTERFACE)
 @pytest.mark.asyncio
 async def test_close_while_the_bus_is_down_never_raises(
-    build: Callable[[str], PubSubBackend], bus_proxy: Proxy, bus_url: str
+    direct: redis.Redis, build: Callable[[str], PubSubBackend], bus_proxy: Proxy, bus_url: str
 ) -> None:
     backend = build(bus_proxy.url_for(bus_url))
-    subscription = await backend.subscribe([a_topic()])
+    topic = a_topic()
+    subscription = await backend.subscribe([topic])
     other = await backend.subscribe([a_topic()])
+    keeper = await backend.subscribe([a_topic()])
+    listener = backend._listeners[asyncio.get_running_loop()]  # noqa: SLF001
     bus_proxy.down()
-    assert await next_item(subscription) is CLOSED
+    assert await eventually(lambda: not listener.live.is_set())
 
     await subscription.close()
     await subscription.close()
     await other.close()
+
+    # Closed while the listener was away: its reconnect subscribes the topic no more.
+    bus_proxy.up()
+    assert await next_item(keeper, within=10) is REFRESH_ALL
+    assert numsub(direct, topic) == [0]
 
 
 @pytest.mark.spec(INTERFACE)

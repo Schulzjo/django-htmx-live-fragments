@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 import signal
 import uuid
-from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
 import redis
 
-from tests.sse import HttpStream
-from tests.sse import now_ms
+from tests.workers import create_note
+from tests.workers import open_stream
+from tests.workers import rename
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -22,32 +22,6 @@ if TYPE_CHECKING:
 SECONDS = 5
 # Long enough for a publish that went through to arrive; one that is stalled never does.
 QUIET = 1.0
-
-
-def create_note(worker: Worker) -> int:
-    # Each test's database is new, so its first note would always be 1: a publish to that
-    # topic by the test before would reach this one's streams as their catch-up.
-    pk = uuid.uuid4().int % 2**62
-    status, body = worker.post("/notes/", {"pk": str(pk), "title": "first"})
-    assert (status, body) == (HTTPStatus.CREATED, str(pk))
-    return pk
-
-
-def rename(worker: Worker, pk: int) -> None:
-    status, body = worker.post(f"/notes/{pk}/rename/", {"title": uuid.uuid4().hex})
-    assert (status, body) == (HTTPStatus.OK, "renamed")
-
-
-def open_stream(worker: Worker, ref: str) -> HttpStream:
-    stream = HttpStream(f"{worker.url}/_live/stream/?f={ref}&since={now_ms()}")
-    try:
-        assert stream.status == HTTPStatus.OK
-        # The first frame comes once the stream is subscribed.
-        assert stream.frame(within=SECONDS).event == "heartbeat"
-    except BaseException:
-        stream.close()
-        raise
-    return stream
 
 
 @pytest.mark.timeout(60)

@@ -103,9 +103,17 @@ async def next_item(subscription: Subscription, within: float = SECONDS) -> str 
     return await asyncio.wait_for(subscription.queue.get(), within)
 
 
-def calls(direct: redis.Redis, command: str) -> int:
-    stats: dict[str, Any] = direct.info("commandstats")
-    return int(stats.get(f"cmdstat_{command}", {}).get("calls", 0))
+def naming(monitor: Any, direct: redis.Redis, keys: set[str]) -> list[list[str]]:
+    """The commands `monitor` saw that name any of `keys`, up to now. Another client of the
+    server, such as a listener that connects meanwhile, sends commands too."""
+    end = uuid.uuid4().hex
+    direct.echo(end)
+    seen: list[list[str]] = []
+    while end not in (command := monitor.next_command()["command"]):
+        words = command.split(" ")
+        if keys & set(words):
+            seen.append(words)
+    return seen
 
 
 def until(condition: Callable[[], bool], within: float = SECONDS) -> bool:
@@ -237,11 +245,13 @@ async def test_a_dropped_subscription_connection_is_seen(
 
     direct.client_kill_filter(_id=str(listener))
 
-    item = await next_item(subscription)
-    assert item is CLOSED or item is REFRESH_ALL
+    # The listener reconnects, and its streams catch up on what the drop lost.
+    assert await next_item(subscription) is REFRESH_ALL
 
 
 @pytest.mark.spec(CLIENTS)
+# Each round trip of the connect takes a second, its two connections' handshakes included.
+@pytest.mark.timeout(60)
 @pytest.mark.asyncio
 async def test_a_socket_timeout_in_the_url_doesnt_reach_the_subscription(
     direct: redis.Redis, build: Callable[[str], PubSubBackend], bus_proxy: Proxy, bus_url: str
@@ -386,6 +396,8 @@ async def test_a_subscribe_behind_one_whose_listener_stops_raises(
 
     results = await asyncio.gather(*both, return_exceptions=True)
     assert [type(result) for result in results] == [backend._library.ConnectionError] * 2  # noqa: SLF001
+    # The subscribes are woken before the listener has closed its connections.
+    await asyncio.gather(listener.task, return_exceptions=True)
 
 
 @pytest.mark.spec("backends.md#interface")
@@ -659,30 +671,20 @@ async def test_last_published_reads_every_topic_in_one_mget(
     published, unknown, other = a_topic(), a_topic(), a_topic()
     backend.publish(published)
     stored = int(direct.get(f"lf:last:{hashed(published)}"))  # type: ignore[arg-type]
-    mget, get = calls(direct, "mget"), calls(direct, "get")
+    keys = [f"lf:last:{hashed(topic)}" for topic in (published, unknown, other)]
 
-    assert await backend.last_published([published, unknown, other]) == {published: stored}
+    with direct.monitor() as monitor:  # type: ignore[no-untyped-call]
+        assert await backend.last_published([published, unknown, other]) == {published: stored}
 
-    assert (calls(direct, "mget") - mget, calls(direct, "get") - get) == (1, 0)
+        sent = naming(monitor, direct, set(keys))
 
-
-@pytest.fixture
-def saved_gap(direct: redis.Redis) -> Iterator[None]:
-    """`lf:gap` as the test found it, put back after the test."""
-    saved = direct.dump("lf:gap")
-    ttl = direct.pttl("lf:gap")
-    try:
-        yield
-    finally:
-        direct.delete("lf:gap")
-        if saved is not None:
-            direct.restore("lf:gap", max(int(ttl), 0), saved)
+    assert sent == [["MGET", *keys]]
 
 
 @pytest.mark.spec("backends.md#interface")
 @pytest.mark.asyncio
 async def test_last_gap_is_the_stored_gap_or_none(
-    saved_gap: None, direct: redis.Redis, build: Callable[[str], PubSubBackend], bus_url: str
+    direct: redis.Redis, build: Callable[[str], PubSubBackend], bus_url: str
 ) -> None:
     backend = build(bus_url)
     direct.delete("lf:gap")

@@ -7,8 +7,11 @@ Times are in milliseconds.
 
 import asyncio
 import collections
+import contextlib
 import hashlib
+import logging
 import os
+import random
 import threading
 import time
 import weakref
@@ -21,6 +24,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from django_live_fragments import conf
 from django_live_fragments.backends.base import CLOSED
+from django_live_fragments.backends.base import REFRESH_ALL
 from django_live_fragments.backends.base import Backend
 from django_live_fragments.backends.base import Subscription
 
@@ -32,6 +36,8 @@ SCHEMES = {
 }
 # The command connections one listener keeps, however many streams it serves.
 _COMMAND_CONNECTIONS = 10
+
+logger = logging.getLogger("django_live_fragments")
 
 
 def _import(name: str) -> ModuleType:
@@ -278,6 +284,29 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _reconnect_bound(attempt: int) -> float:
+    """The most the listener waits before reconnect attempt `attempt`, counted from 0 after each connect."""
+    if attempt == 0:
+        return 0
+    first, cap = conf.RECONNECT_BACKOFF
+    # The exponent is bounded so that a long outage's count of attempts can't overflow a float.
+    return min(first * 2.0 ** min(attempt - 1, 64), cap)
+
+
+def _reconnect_delay(attempt: int) -> float:
+    """The random delay before reconnect attempt `attempt`, so that workers don't reconnect in step."""
+    bound = _reconnect_bound(attempt)
+    return random.uniform(0, bound) if bound else 0.0  # noqa: S311
+
+
+async def _close_quietly(pubsub: Any) -> None:
+    """Close a `PubSub` and every connection of its pool, which a library's own reconnect may have opened."""
+    with contextlib.suppress(Exception):
+        await pubsub.aclose()
+    with contextlib.suppress(Exception):
+        await pubsub.connection_pool.disconnect()
+
+
 class _PubSubSubscription(Subscription):
     def __init__(self, listener: "_Listener", channels: dict[str, str]) -> None:
         super().__init__()
@@ -294,13 +323,17 @@ class _Listener:
     command connections of its reads (docs/spec/backends.md#the-two-backends)."""
 
     def __init__(self, backend: PubSubBackend, loop: asyncio.AbstractEventLoop) -> None:
+        self.backend = backend
         self.library = backend._library  # noqa: SLF001
         self.loop = loop
         self.listeners = backend._listeners  # noqa: SLF001
-        self.pubsub = self.library.asyncio.client.PubSub(
+        self.pubsub = self._new_pubsub()
+        self.commands = self.library.asyncio.Redis(connection_pool=backend._command_pool())  # noqa: SLF001
+        # The connect's own commands (the marker, the gap), on a connection whose timeouts no
+        # option in BACKEND_URL sets, like the subscription's: each is a step of the connect.
+        self.connecting = self.library.asyncio.Redis(
             connection_pool=backend._asyncio_pool(backend._subscription_kwargs)  # noqa: SLF001
         )
-        self.commands = self.library.asyncio.Redis(connection_pool=backend._command_pool())  # noqa: SLF001
         self.fan_out: dict[str, set[_PubSubSubscription]] = {}
         # Channels that lost their last subscription, for the task that unsubscribes them.
         self.unused: set[str] = set()
@@ -318,9 +351,20 @@ class _Listener:
         # When each PING not yet answered was sent.
         self.pings: collections.deque[int] = collections.deque()
         self.confirmed: int | None = None
+        # Set while connected. `settled` is set once the attempt under way has ended, either way.
         self.live = asyncio.Event()
+        self.settled = asyncio.Event()
+        # Why the listener isn't connected, and since when (loop time) during an outage.
+        self.down: BaseException | None = None
+        self.down_since: float | None = None
         self.stopped = False
         self.task = loop.create_task(self._run())
+
+    def _new_pubsub(self) -> Any:
+        # A new one for each connect, on a pool of its own: a PubSub that reconnects
+        # resubscribes every channel it knows in one SUBSCRIBE, which the bus may cut.
+        pool = self.backend._asyncio_pool(self.backend._subscription_kwargs)  # noqa: SLF001
+        return self.library.asyncio.client.PubSub(connection_pool=pool)
 
     def add(self, subscription: _PubSubSubscription) -> None:
         for channel in subscription.channels:
@@ -358,23 +402,29 @@ class _Listener:
                     return
 
     async def until_live(self) -> None:
-        await self.live.wait()
-        self._raise_if_stopped()
+        """Return while connected, once an attempt under way has connected; raise while down or stopped."""
+        await self.settled.wait()
+        if not self.live.is_set():
+            raise self._not_connected()
 
     async def subscribe(self, channels: list[str]) -> None:
         """Subscribe `channels` on the live connection; return once the bus confirmed them."""
 
         async def confirmed(done: asyncio.Event) -> None:
             await done.wait()
-            self._raise_if_stopped()
 
         await self._subscribe(channels, confirmed)
 
-    async def _subscribe(self, channels: list[str], confirmed: Callable[[asyncio.Event], Awaitable[None]]) -> None:
+    async def _subscribe(
+        self, channels: list[str], confirmed: Callable[[asyncio.Event], Awaitable[None]], *, connecting: bool = False
+    ) -> None:
         await self.sending.acquire()
         unconfirmed: asyncio.Event | None = None
+        pubsub = self.pubsub
         try:
-            self._raise_if_stopped()
+            if not connecting and not self.live.is_set():
+                # The connection this subscribe waited for was lost meanwhile.
+                raise self._not_connected()  # noqa: TRY301
             new = [channel for channel in channels if channel not in self.subscribed]
             # The bus queues all of one command's confirmations before it sends the first,
             # and closes a connection whose queue passes its output buffer limit.
@@ -383,12 +433,20 @@ class _Listener:
                 left, done = set(batch), asyncio.Event()
                 for channel in batch:
                     self.waiting.setdefault(channel, []).append((left, done))
-                await self.pubsub.subscribe(*batch)
+                await pubsub.subscribe(*batch)
                 try:
                     await confirmed(done)
                 except asyncio.CancelledError:
                     unconfirmed = done
                     raise
+                if left:
+                    # Woken unconfirmed: the connection was lost, or the listener stopped.
+                    raise self._not_connected()  # noqa: TRY301
+        except BaseException:
+            if pubsub is not self.pubsub:
+                # Sent on a PubSub replaced meanwhile, which its library may have reconnected.
+                await _close_quietly(pubsub)
+            raise
         finally:
             if unconfirmed is None or unconfirmed.is_set():
                 self.sending.release()
@@ -406,47 +464,115 @@ class _Listener:
         self.releasing.add(task)
         task.add_done_callback(self.releasing.discard)
 
-    def _raise_if_stopped(self) -> None:
-        if self.stopped:
-            msg = "The bus listener stopped."
-            raise self.library.ConnectionError(msg)
+    def _not_connected(self) -> Exception:
+        message = "The bus listener stopped." if self.stopped else "The bus listener is not connected."
+        error: Exception = self.library.ConnectionError(message)
+        error.__cause__ = self.down
+        return error
+
+    def _subscriptions(self) -> set[_PubSubSubscription]:
+        return {subscription for subscribed in self.fan_out.values() for subscription in subscribed}
 
     async def _run(self) -> None:
+        # Every attempt after the first is a reconnect, also after a first connect that failed.
+        reconnect, attempt = False, 0
         try:
-            await self._connect()
-            self.live.set()
-            await self._serve()
-        except Exception:  # noqa: BLE001, S110
-            # Any failure ends the listener: its streams end on CLOSED, and the next
-            # subscribe starts another.
-            pass
+            while True:
+                self.settled.clear()
+                try:
+                    await self._connect(reconnect=reconnect)
+                    attempt = 0
+                    self._now_live(reconnect=reconnect)
+                    await self._serve()
+                except Exception as error:  # noqa: BLE001
+                    # Any failure, a dropped connection included: the streams stay subscribed,
+                    # and get REFRESH_ALL once the listener is back.
+                    await self._lose(error)
+                reconnect = True
+                await asyncio.sleep(_reconnect_delay(attempt))
+                attempt += 1
         finally:
+            # Only a cancelled task gets here: its event loop closing.
             self.stopped = True
             # Removed at once, so that the next subscribe on this loop starts a new listener.
             if self.listeners.get(self.loop) is self:
                 del self.listeners[self.loop]
-            for subscription in {subscription for subscribed in self.fan_out.values() for subscription in subscribed}:
+            for subscription in self._subscriptions():
                 subscription._put(CLOSED)  # noqa: SLF001
-            self.live.set()
-            for batches in self.waiting.values():
-                for _, done in batches:
-                    done.set()
-            await self.pubsub.aclose()
+            self.live.clear()
+            self.settled.set()
+            self._release_waiters()
+            await _close_quietly(self.pubsub)
             # A client handed its pool leaves the pool's connections open when it closes.
             await self.commands.connection_pool.disconnect()
+            await self.connecting.connection_pool.disconnect()
 
-    async def _connect(self) -> None:
-        """Every channel served, in batches, then a PING whose reply starts the confirmed time."""
+    def _release_waiters(self) -> None:
+        # Each subscribe waiting for a confirmation the connection will never bring then raises.
+        for batches in self.waiting.values():
+            for _, done in batches:
+                done.set()
+        self.waiting.clear()
+        self.subscribed.clear()
+
+    async def _lose(self, error: Exception) -> None:
+        """The connection is gone: wake what waits on it, and close its PubSub, which may have reconnected."""
+        if self.down_since is None:
+            self.down_since = self.loop.time()
+            logger.warning("The bus listener lost its connection, and reconnects: %r", error)
+        self.down = error
+        self.live.clear()
+        self._release_waiters()
+        self.pings.clear()
+        old, self.pubsub = self.pubsub, self._new_pubsub()
+        self.settled.set()
+        await _close_quietly(old)
+
+    def _now_live(self, *, reconnect: bool) -> None:
+        if reconnect:
+            # Whatever was published while the listener was away reached no stream.
+            subscriptions = self._subscriptions()
+            for subscription in subscriptions:
+                subscription._put(REFRESH_ALL)  # noqa: SLF001
+            down = self.loop.time() - (self.down_since or self.loop.time())
+            logger.info(
+                "The bus listener reconnected after %.1f s down, and sent refresh-all to %d subscriptions.",
+                down,
+                len(subscriptions),
+            )
+        self.down = self.down_since = None
+        self.live.set()
+        self.settled.set()
+
+    async def _connect(self, *, reconnect: bool) -> None:
+        """Every channel served, in batches; the marker checked and the gap recorded; then a
+        PING whose reply starts the confirmed time (docs/spec/backends.md#the-two-backends)."""
         await self.pubsub.connect()
 
         async def read_until(done: asyncio.Event) -> None:
             while not done.is_set():
                 self._handle(await self.pubsub.get_message(timeout=None))
 
-        await self._subscribe(list(self.fan_out), read_until)
+        await self._subscribe(list(self.fan_out), read_until, connecting=True)
+        # A bus without the marker lost its data, publish times included, perhaps while no
+        # listener was connected to notice (docs/spec/stream.md#stream-lifecycle).
+        if await self._command("GET", "lf:alive") is None:
+            # The gap first, so that a listener that finds the marker finds the gap too.
+            await self._record_gap()
+            await self._command("SET", "lf:alive", 1)
+        elif reconnect:
+            await self._record_gap()
         await self._ping()
-        while self.confirmed is None:
+        while self.pings:
             self._handle(await self.pubsub.get_message(timeout=None))
+
+    async def _record_gap(self) -> None:
+        # Stamped once the bus answers again, never when the connection was lost: a page
+        # rendered during the outage must count as older than the gap.
+        await self._command("SET", "lf:gap", _now_ms(), "EX", int(conf.LAST_PUBLISHED_TTL))
+
+    async def _command(self, *command: object) -> Any:
+        return await self.backend._read_once_more(self.connecting, command)  # noqa: SLF001
 
     async def _serve(self) -> None:
         while True:
