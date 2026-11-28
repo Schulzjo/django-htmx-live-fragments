@@ -103,9 +103,17 @@ async def next_item(subscription: Subscription, within: float = SECONDS) -> str 
     return await asyncio.wait_for(subscription.queue.get(), within)
 
 
-def calls(direct: redis.Redis, command: str) -> int:
-    stats: dict[str, Any] = direct.info("commandstats")
-    return int(stats.get(f"cmdstat_{command}", {}).get("calls", 0))
+def naming(monitor: Any, direct: redis.Redis, keys: set[str]) -> list[list[str]]:
+    """The commands `monitor` saw that name any of `keys`, up to now. Another client of the
+    server, such as a listener that connects meanwhile, sends commands too."""
+    end = uuid.uuid4().hex
+    direct.echo(end)
+    seen: list[list[str]] = []
+    while end not in (command := monitor.next_command()["command"]):
+        words = command.split(" ")
+        if keys & set(words):
+            seen.append(words)
+    return seen
 
 
 def until(condition: Callable[[], bool], within: float = SECONDS) -> bool:
@@ -663,11 +671,14 @@ async def test_last_published_reads_every_topic_in_one_mget(
     published, unknown, other = a_topic(), a_topic(), a_topic()
     backend.publish(published)
     stored = int(direct.get(f"lf:last:{hashed(published)}"))  # type: ignore[arg-type]
-    mget, get = calls(direct, "mget"), calls(direct, "get")
+    keys = [f"lf:last:{hashed(topic)}" for topic in (published, unknown, other)]
 
-    assert await backend.last_published([published, unknown, other]) == {published: stored}
+    with direct.monitor() as monitor:  # type: ignore[no-untyped-call]
+        assert await backend.last_published([published, unknown, other]) == {published: stored}
 
-    assert (calls(direct, "mget") - mget, calls(direct, "get") - get) == (1, 0)
+        sent = naming(monitor, direct, set(keys))
+
+    assert sent == [["MGET", *keys]]
 
 
 @pytest.mark.spec("backends.md#interface")
