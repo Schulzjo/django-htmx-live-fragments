@@ -115,23 +115,49 @@ def bus_library(request: pytest.FixtureRequest) -> str:
 
 
 @pytest.fixture
+def bus_proxies(toxiproxy: toxiproxy_api.Toxiproxy, bus_name: str) -> Iterator[Callable[[], toxiproxy_api.Proxy]]:
+    """Makes proxies in front of the bus server the test runs against, removed after the test."""
+    # Each proxy is deleted, also after deleting another raised.
+    with contextlib.ExitStack() as cleanup:
+
+        def make() -> toxiproxy_api.Proxy:
+            proxy = toxiproxy.create(upstream=f"{bus_name}:6379")
+            cleanup.callback(toxiproxy.delete, proxy)
+            return proxy
+
+        yield make
+
+
+@pytest.fixture
+def worker_options() -> list[str]:
+    """More arguments of each worker `workers` starts (`tests.workers.serve_options`); a test
+    module that needs some overrides this fixture."""
+    return []
+
+
+@pytest.fixture
 def workers(
-    toxiproxy: toxiproxy_api.Toxiproxy, bus_name: str, bus_url: str, bus_library: str, tmp_path: Path
+    bus_proxies: Callable[[], toxiproxy_api.Proxy],
+    bus_url: str,
+    bus_library: str,
+    worker_options: list[str],
+    tmp_path: Path,
 ) -> Iterator[tuple[Worker, Worker]]:
     """Two workers serving the test project from one SQLite file, each with `PubSubBackend`
     through a proxy of its own to the bus server the test runs against, so that one
-    worker's bus connection can be faulted alone. They are stopped after the test."""
+    worker's bus connection can be faulted alone. They are stopped after the test, and
+    their proxies removed after that."""
     database = tmp_path / "db.sqlite3"
     started: list[Worker] = []
     # Every step of the cleanup runs, also after one raises: last in, first out, so each
-    # proxy is healed before its worker stops, and deleted once it has.
+    # proxy is healed before its worker stops.
     with contextlib.ExitStack() as cleanup:
         for name in ("a", "b"):
-            proxy = toxiproxy.create(upstream=f"{bus_name}:6379")
-            cleanup.callback(toxiproxy.delete, proxy)
+            proxy = bus_proxies()
             worker = Worker(
                 name, backend=FORCED[bus_library], backend_url=proxy.url_for(bus_url), database=database, proxy=proxy
             )
+            worker.arguments += worker_options
             cleanup.callback(worker.stop)
             cleanup.callback(proxy.heal)
             # One after the other: the first migrates the file, and the second finds it done.

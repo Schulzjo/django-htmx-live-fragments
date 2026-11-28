@@ -15,6 +15,7 @@ import random
 import threading
 import time
 import weakref
+from collections.abc import AsyncIterator
 from collections.abc import Awaitable
 from collections.abc import Callable
 from types import ModuleType
@@ -350,6 +351,8 @@ class _Listener:
         self.sending = asyncio.Lock()
         # When each PING not yet answered was sent.
         self.pings: collections.deque[int] = collections.deque()
+        # While connecting, when (loop time) the confirmations' step began or last made progress.
+        self.progress = 0.0
         self.confirmed: int | None = None
         # Set while connected. `settled` is set once the attempt under way has ended, either way.
         self.live = asyncio.Event()
@@ -433,7 +436,10 @@ class _Listener:
                 left, done = set(batch), asyncio.Event()
                 for channel in batch:
                     self.waiting.setdefault(channel, []).append((left, done))
-                await pubsub.subscribe(*batch)
+                # A connect's send counts against its confirmations' deadline; a stream's
+                # subscribe has the stream's CONNECT_TIMEOUT.
+                async with self._confirmations() if connecting else contextlib.nullcontext():
+                    await pubsub.subscribe(*batch)
                 try:
                     await confirmed(done)
                 except asyncio.CancelledError:
@@ -546,13 +552,21 @@ class _Listener:
 
     async def _connect(self, *, reconnect: bool) -> None:
         """Every channel served, in batches; the marker checked and the gap recorded; then a
-        PING whose reply starts the confirmed time (docs/spec/backends.md#the-two-backends)."""
-        await self.pubsub.connect()
+        PING whose reply starts the confirmed time (docs/spec/backends.md#the-two-backends).
+
+        Each step fails after PUBLISH_TIMEOUT: with no socket timeout, a step on a path that
+        drops traffic would wait forever (docs/spec/backends.md#pubsubbackend-and-its-client-libraries).
+        """
+        async with self._step("opening the subscription connection"):
+            await self.pubsub.connect()
 
         async def read_until(done: asyncio.Event) -> None:
             while not done.is_set():
-                self._handle(await self.pubsub.get_message(timeout=None))
+                async with self._confirmations():
+                    message = await self.pubsub.get_message(timeout=None)
+                self._handle(message)
 
+        self.progress = self.loop.time()
         await self._subscribe(list(self.fan_out), read_until, connecting=True)
         # A bus without the marker lost its data, publish times included, perhaps while no
         # listener was connected to notice (docs/spec/stream.md#stream-lifecycle).
@@ -562,9 +576,25 @@ class _Listener:
             await self._command("SET", "lf:alive", 1)
         elif reconnect:
             await self._record_gap()
-        await self._ping()
-        while self.pings:
-            self._handle(await self.pubsub.get_message(timeout=None))
+        async with self._step("the first PING"):
+            await self._ping()
+            while self.pings:
+                self._handle(await self.pubsub.get_message(timeout=None))
+
+    @contextlib.asynccontextmanager
+    async def _step(self, what: str, deadline: float | None = None) -> AsyncIterator[None]:
+        """A step of the connect, failing after PUBLISH_TIMEOUT or at `deadline` (loop time)."""
+        try:
+            async with asyncio.timeout_at(self.loop.time() + conf.PUBLISH_TIMEOUT if deadline is None else deadline):
+                yield
+        except TimeoutError as error:
+            msg = f"No reply to {what} within PUBLISH_TIMEOUT ({conf.PUBLISH_TIMEOUT} s)."
+            raise self.library.TimeoutError(msg) from error
+
+    def _confirmations(self) -> contextlib.AbstractAsyncContextManager[None]:
+        # Counted from the last confirmation, across every batch: their number grows with the
+        # topics, and a bus that keeps confirming is answering.
+        return self._step("the SUBSCRIBE commands", self.progress + conf.PUBLISH_TIMEOUT)
 
     async def _record_gap(self) -> None:
         # Stamped once the bus answers again, never when the connection was lost: a page
@@ -572,14 +602,30 @@ class _Listener:
         await self._command("SET", "lf:gap", _now_ms(), "EX", int(conf.LAST_PUBLISHED_TTL))
 
     async def _command(self, *command: object) -> Any:
-        return await self.backend._read_once_more(self.connecting, command)  # noqa: SLF001
+        async with self._step(f"{command[0]} {command[1]}"):
+            return await self.backend._read_once_more(self.connecting, command)  # noqa: SLF001
 
     async def _serve(self) -> None:
+        # The connection is dead when a PING has no reply by the time the next one is due.
         while True:
             next_ping = self.loop.time() + conf.LIVENESS_INTERVAL
             while (left := next_ping - self.loop.time()) > 0:
                 self._handle(await self.pubsub.get_message(timeout=left))
-            await self._ping()
+            # A loop busy past the interval leaves a reply that has arrived unread.
+            while self.pings and (message := await self.pubsub.get_message(timeout=0)) is not None:
+                self._handle(message)
+            if self.pings:
+                raise self._no_reply()
+            try:
+                async with asyncio.timeout(conf.LIVENESS_INTERVAL):
+                    await self._ping()
+            except TimeoutError as error:
+                raise self._no_reply() from error
+
+    def _no_reply(self) -> Exception:
+        msg = f"No reply to a PING within LIVENESS_INTERVAL ({conf.LIVENESS_INTERVAL} s)."
+        error: Exception = self.library.TimeoutError(msg)
+        return error
 
     async def _ping(self) -> None:
         # Stamped before it is sent: every publish the bus handled before the PING reaches
@@ -599,6 +645,7 @@ class _Listener:
         elif kind == "subscribe" and channel in self.waiting:
             # A confirmation nothing waits for comes from the library's own resubscribe, as
             # redis-py's PubSub does once on a dropped connection before it raises.
+            self.progress = self.loop.time()
             self.subscribed.add(channel)
             for left, done in self.waiting.pop(channel):
                 left.discard(channel)

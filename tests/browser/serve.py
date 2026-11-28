@@ -1,7 +1,8 @@
 """Serves the test project with uvicorn: `python -m tests.browser.serve`, started by `tests/workers.py`.
 
-With no arguments it serves `MemoryBackend` on `:memory:`. `--backend` and `--backend-url`
-set `LIVE_FRAGMENTS`, and `--database` an SQLite file, migrated before serving, that
+With no arguments it serves `MemoryBackend` on `:memory:`. `--backend`, `--backend-url` and
+`--settings` (more keys, as JSON) set `LIVE_FRAGMENTS`, `--liveness-interval` the module
+constant `LIVENESS_INTERVAL`, and `--database` an SQLite file, migrated before serving, that
 several servers can share. The server binds a port of its own choosing and prints it once
 it accepts connections, so no other process can take the port between choosing and
 binding. It exits when its stdin closes, which is when the pytest process that started it
@@ -18,6 +19,8 @@ import threading
 import django
 import uvicorn
 from django.core.management import call_command
+
+from django_live_fragments import conf
 
 # A stopping worker closes its open streams after this long (docs/spec/stream.md#stream-lifecycle).
 GRACEFUL_SHUTDOWN_SECONDS = 5
@@ -43,6 +46,8 @@ def _configure(arguments: argparse.Namespace) -> None:
         for key, value in (("BACKEND", arguments.backend), ("BACKEND_URL", arguments.backend_url))
         if value is not None
     }
+    if arguments.settings is not None:
+        live_fragments.update(json.loads(arguments.settings))
     if live_fragments:
         os.environ["LF_TEST_LIVE_FRAGMENTS"] = json.dumps(live_fragments)
     if arguments.database is not None:
@@ -53,10 +58,14 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--backend", help="LIVE_FRAGMENTS['BACKEND']")
     parser.add_argument("--backend-url", help="LIVE_FRAGMENTS['BACKEND_URL']")
+    parser.add_argument("--settings", help="more LIVE_FRAGMENTS keys, as a JSON object")
+    parser.add_argument("--liveness-interval", type=float, help="the module constant LIVENESS_INTERVAL, in seconds")
     parser.add_argument("--database", help="an SQLite file for the default database, migrated before serving")
     arguments = parser.parse_args()
     threading.Thread(target=_exit_when_stdin_closes, daemon=True).start()
     _configure(arguments)
+    if arguments.liveness_interval is not None:
+        conf.LIVENESS_INTERVAL = arguments.liveness_interval
     if arguments.database is not None:
         django.setup()
         # The test app has no migrations: its tables are made from its models, as pytest-django does.

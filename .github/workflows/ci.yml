@@ -79,8 +79,9 @@ jobs:
 
   bus:
     runs-on: ubuntu-latest
-    # The fault-injected tests restart workers and bus servers, once per server and library.
-    timeout-minutes: 30
+    # The fault-injected tests restart workers and bus servers, and stall a worker's bus
+    # connection for 60 s, once per server and library.
+    timeout-minutes: 45
     # One job against all three servers, not a server per job of the version matrix.
     services:
       redis7:
