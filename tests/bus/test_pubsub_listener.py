@@ -254,9 +254,15 @@ async def test_a_dropped_subscription_connection_is_seen(
 @pytest.mark.timeout(60)
 @pytest.mark.asyncio
 async def test_a_socket_timeout_in_the_url_doesnt_reach_the_subscription(
-    direct: redis.Redis, build: Callable[[str], PubSubBackend], bus_proxy: Proxy, bus_url: str
+    monkeypatch: pytest.MonkeyPatch,
+    direct: redis.Redis,
+    build: Callable[[str], PubSubBackend],
+    bus_proxy: Proxy,
+    bus_url: str,
 ) -> None:
-    # Every reply a second late: a 0.3 s socket timeout would end the connect's reads.
+    # Every reply a second late: a 0.3 s socket timeout would end the connect's reads. The
+    # handshake's round trips then pass PUBLISH_TIMEOUT, which bounds each step of the connect.
+    monkeypatch.setattr(conf, "PUBLISH_TIMEOUT", 10.0)
     bus_proxy.latency(1000)
     backend = build(bus_proxy.url_for(bus_url) + "?socket_timeout=0.3")
     topic = a_topic()
@@ -549,10 +555,12 @@ async def test_a_subscribe_while_the_stopped_listener_closes_starts_a_new_one(
 @pytest.mark.spec(TIME)
 @pytest.mark.asyncio
 async def test_the_confirmed_time_starts_with_the_connection(
-    build: Callable[[str], PubSubBackend], bus_proxy: Proxy, bus_url: str
+    monkeypatch: pytest.MonkeyPatch, build: Callable[[str], PubSubBackend], bus_proxy: Proxy, bus_url: str
 ) -> None:
     # Every reply arrives a second late: the PING was sent a second before its reply came,
-    # and the connect, with its SUBSCRIBE, began at least two seconds before that.
+    # and the connect, with its SUBSCRIBE, began at least two seconds before that. The
+    # handshake's round trips then pass PUBLISH_TIMEOUT, which bounds each step of the connect.
+    monkeypatch.setattr(conf, "PUBLISH_TIMEOUT", 10.0)
     bus_proxy.latency(1000)
     backend = build(bus_proxy.url_for(bus_url))
     called = now_ms()

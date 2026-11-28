@@ -2,8 +2,10 @@
 
 It reconnects on a new `PubSub` and sends `REFRESH_ALL` (docs/spec/backends.md#the-two-backends),
 checks `lf:alive` and records the last bus gap (docs/spec/stream.md#stream-lifecycle), and logs
-the loss and the reconnect once each (docs/spec/settings.md#logging). The same faults against
-two workers are in tests/bus/test_bus_faults.py.
+the loss and the reconnect once each (docs/spec/settings.md#logging). It notices a connection
+that stopped answering by its `PING`s, and each step of its connect has a deadline
+(docs/spec/backends.md#pubsubbackend-and-its-client-libraries). The same faults against two
+workers are in tests/bus/test_bus_faults.py and tests/bus/test_bus_stalls.py.
 """
 
 from __future__ import annotations
@@ -442,27 +444,25 @@ async def test_a_subscribe_while_the_listener_is_down_raises_then_returns_once_i
 @pytest.mark.asyncio
 async def test_the_confirmed_time_after_a_reconnect_is_from_the_new_connection(
     monkeypatch: pytest.MonkeyPatch,
-    direct: redis.Redis,
+    caplog: pytest.LogCaptureFixture,
     build: Callable[[str], PubSubBackend],
     bus_proxy: Proxy,
     bus_url: str,
 ) -> None:
-    # A PING every 50 ms, each held a second before it reaches the bus: about twenty are
-    # unanswered when the connection ends, each stamped before it.
-    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 0.05)
+    # Every command held a second before it reaches the bus: the listener gives the
+    # connection up with a PING unanswered, stamped before the loss.
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 0.2)
+    caplog.set_level(logging.WARNING, logger="django_live_fragments")
     backend = build(bus_proxy.url_for(bus_url))
-    before = subscription_clients(direct)
     subscription = await backend.subscribe([a_topic()])
-    (listener,) = opened_since(direct, before)
     bus_proxy.latency(1000, stream="upstream")
-    await asyncio.sleep(1.5)
 
-    killed = now_ms()
-    kill(direct, listener)
+    assert await eventually(lambda: bool(caplog.records))
+    lost = now_ms()
+    bus_proxy.heal()
 
-    # The reconnect goes through the latency too: a few round trips of a second each.
-    assert await next_item(subscription, within=2 * RECONNECT_SECONDS) is REFRESH_ALL
-    assert backend.confirmed_time() >= killed
+    assert await next_item(subscription, within=RECONNECT_SECONDS) is REFRESH_ALL
+    assert backend.confirmed_time() >= lost
 
 
 # ---- the marker and the last bus gap ----
@@ -564,6 +564,314 @@ async def test_a_reconnect_checks_the_marker_again(
     # redis-py's old PubSub resubscribes by itself before it raises, so only the tail is the listener's connect.
     assert sent.take()[-5:] == [("SUBSCRIBE",), ("GET", "lf:alive"), ("SET", "lf:gap"), ("SET", "lf:alive"), ("PING",)]
     assert direct.get("lf:alive") == b"1"
+
+
+# ---- liveness ----
+
+# Twice the LIVENESS_INTERVAL the tests below set, with room for a loaded runner, and far
+# from the PUBLISH_TIMEOUT they set.
+NOTICED_WITHIN = 2.0
+
+
+def warned(caplog: pytest.LogCaptureFixture) -> bool:
+    return any(record.levelno == logging.WARNING for record in caplog.records)
+
+
+@pytest.mark.spec(CLIENTS)
+@pytest.mark.spec(BACKENDS)
+@pytest.mark.asyncio
+async def test_a_ping_without_a_reply_within_liveness_interval_reconnects(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    build: Callable[[str], PubSubBackend],
+    bus_proxy: Proxy,
+    bus_url: str,
+) -> None:
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 0.3)
+    # Far from LIVENESS_INTERVAL: a loss noticed by a step's deadline instead takes 3 s.
+    monkeypatch.setattr(conf, "PUBLISH_TIMEOUT", 3.0)
+    caplog.set_level(logging.WARNING, logger="django_live_fragments")
+    backend = build(bus_proxy.url_for(bus_url))
+    topic = a_topic()
+    subscription = await backend.subscribe([topic])
+
+    stalled = time.monotonic()
+    bus_proxy.stall()
+    assert await eventually(lambda: warned(caplog), within=2 * RECONNECT_SECONDS)
+    noticed = time.monotonic() - stalled
+    bus_proxy.heal()
+
+    # Within two intervals of the stall: the PING after it goes unanswered for one.
+    assert noticed < NOTICED_WITHIN
+    assert await next_item(subscription, within=RECONNECT_SECONDS) is REFRESH_ALL
+    backend.publish(topic)
+    assert await next_item(subscription) == topic
+
+
+@pytest.mark.spec(CLIENTS)
+@pytest.mark.asyncio
+async def test_a_reply_later_than_liveness_interval_counts_as_none(
+    monkeypatch: pytest.MonkeyPatch, build: Callable[[str], PubSubBackend], bus_proxy: Proxy, bus_url: str
+) -> None:
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 0.3)
+    backend = build(bus_proxy.url_for(bus_url))
+    subscription = await backend.subscribe([a_topic()])
+
+    # Every reply 450 ms late: later than one interval, so never two PINGs unanswered at once.
+    bus_proxy.latency(450)
+
+    assert await next_item(subscription, within=RECONNECT_SECONDS) is REFRESH_ALL
+
+
+@pytest.mark.spec(CLIENTS)
+@pytest.mark.asyncio
+async def test_a_reply_that_came_while_the_loop_was_busy_counts(
+    monkeypatch: pytest.MonkeyPatch,
+    direct: redis.Redis,
+    build: Callable[[str], PubSubBackend],
+    library: str,
+    bus_url: str,
+) -> None:
+    # A worker's loop can be busy past the interval while the reply sits unread in the socket.
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 0.2)
+    pubsub_class: Any = import_module(f"{library}.asyncio.client").PubSub
+    ping = pubsub_class.ping
+    busy = [0.5] * 3
+
+    async def pinging(this: Any, *args: Any, **kwargs: Any) -> Any:
+        result = await ping(this, *args, **kwargs)
+        if busy:
+            # Run once the listener waits for the reply: the loop blocked past two intervals.
+            asyncio.get_running_loop().call_soon(time.sleep, busy.pop())
+        return result
+
+    backend = build(bus_url)
+    before = subscription_clients(direct)
+    subscription = await backend.subscribe([a_topic()])
+    (listener,) = opened_since(direct, before)
+    monkeypatch.setattr(pubsub_class, "ping", pinging)
+
+    assert await eventually(lambda: not busy)
+    await asyncio.sleep(1)
+
+    assert subscription.queue.empty()
+    assert opened_since(direct, before) == {listener}
+
+
+@pytest.mark.spec(CLIENTS)
+@pytest.mark.asyncio
+async def test_a_ping_whose_send_never_finishes_reconnects(
+    monkeypatch: pytest.MonkeyPatch, build: Callable[[str], PubSubBackend], library: str, bus_url: str
+) -> None:
+    # A PING never sent brings no reply either.
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 0.3)
+    # Far from LIVENESS_INTERVAL: a send bounded by PUBLISH_TIMEOUT instead takes 10 s.
+    monkeypatch.setattr(conf, "PUBLISH_TIMEOUT", 10.0)
+    pubsub_class: Any = import_module(f"{library}.asyncio.client").PubSub
+    ping = pubsub_class.ping
+    held: list[float] = []
+
+    async def never_sent(this: Any, *args: Any, **kwargs: Any) -> Any:
+        if not held:
+            held.append(time.monotonic())
+            await asyncio.Event().wait()
+        return await ping(this, *args, **kwargs)
+
+    backend = build(bus_url)
+    subscription = await backend.subscribe([a_topic()])
+    monkeypatch.setattr(pubsub_class, "ping", never_sent)
+
+    assert await next_item(subscription, within=2 * RECONNECT_SECONDS) is REFRESH_ALL
+    assert time.monotonic() - held[0] < NOTICED_WITHIN
+
+
+# ---- the connect's deadlines ----
+
+# Each step of the connect, and a hook that keeps it from ever finishing the first time.
+STEPS = ["open", "send", "later-send", "confirmations", "marker", "gap", "marker-write", "ping"]
+
+
+def hold_first(monkeypatch: pytest.MonkeyPatch, library: str, step: str) -> list[str]:
+    """Hooks `step` of the listener's connect so that its first use never finishes; returns
+    a list that names the step once that has happened."""
+    pubsub_class: Any = import_module(f"{library}.asyncio.client").PubSub
+    redis_class: Any = import_module(f"{library}.asyncio").Redis
+    held: list[str] = []
+    calls: list[object] = []
+    owner, name, nth = {
+        "open": (pubsub_class, "connect", 1),
+        "send": (pubsub_class, "subscribe", 1),
+        "later-send": (pubsub_class, "subscribe", 2),
+        "confirmations": (pubsub_class, "get_message", 1),
+        "marker": (redis_class, "execute_command", ("GET", "lf:alive")),
+        "gap": (redis_class, "execute_command", ("SET", "lf:gap")),
+        "marker-write": (redis_class, "execute_command", ("SET", "lf:alive")),
+        "ping": (pubsub_class, "ping", 1),
+    }[step]
+    original = getattr(owner, name)
+
+    async def hooked(this: Any, *args: Any, **kwargs: Any) -> Any:
+        calls.append(args)
+        due = tuple(str(arg) for arg in args[:2]) == nth if isinstance(nth, tuple) else len(calls) == nth
+        if due and not held:
+            held.append(step)
+            if step == "ping":
+                # Never sent, so its reply never comes.
+                return None
+            await asyncio.Event().wait()
+        return await original(this, *args, **kwargs)
+
+    monkeypatch.setattr(owner, name, hooked)
+    return held
+
+
+async def subscribe_once_back(backend: PubSubBackend, topics: list[str]) -> Subscription:
+    """`subscribe`, tried again while the listener is still reconnecting."""
+    deadline = time.monotonic() + RECONNECT_SECONDS
+    while True:
+        try:
+            return await asyncio.wait_for(backend.subscribe(topics), SECONDS)
+        except backend._library.ConnectionError:  # noqa: SLF001
+            assert time.monotonic() < deadline
+            await asyncio.sleep(0.05)
+
+
+@pytest.mark.spec(CLIENTS)
+@pytest.mark.parametrize("step", STEPS)
+@pytest.mark.asyncio
+async def test_each_step_of_the_connect_fails_after_publish_timeout(
+    step: str,
+    monkeypatch: pytest.MonkeyPatch,
+    direct: redis.Redis,
+    build: Callable[[str], PubSubBackend],
+    bus_url: str,
+) -> None:
+    monkeypatch.setattr(conf, "PUBLISH_TIMEOUT", 0.5)
+    # Far from PUBLISH_TIMEOUT: a step bounded by the wrong one waits a minute.
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 60.0)
+    # Two batches, so that the second batch's send is a step too.
+    monkeypatch.setattr(conf, "SUBSCRIBE_BATCH", 2)
+    if step in {"gap", "marker-write"}:
+        direct.delete("lf:alive")
+    # Built before its listener starts, which the first subscribe does.
+    backend = build(bus_url)
+    held = hold_first(monkeypatch, backend._library.__name__, step)  # noqa: SLF001
+    topics = [a_topic() for _ in range(4)]
+
+    started = time.monotonic()
+    with pytest.raises(backend._library.ConnectionError):  # noqa: SLF001
+        await asyncio.wait_for(backend.subscribe(topics), 3 * SECONDS)
+    took = time.monotonic() - started
+
+    assert held == [step]
+    assert took < 3  # noqa: PLR2004 - PUBLISH_TIMEOUT, 0.5 s, and LIVENESS_INTERVAL's minute
+    # The failed connect counts as one, and the listener tries again.
+    subscription = await subscribe_once_back(backend, topics)
+    backend.publish(topics[-1])
+    item = await next_item(subscription)
+    if item is REFRESH_ALL:
+        # Subscribed while the next attempt was under way: a reconnect, which sends
+        # refresh-all to every subscription.
+        item = await next_item(subscription)
+    assert item == topics[-1]
+
+
+# Each step of a connect, and the call it starts with: the bus command, or the first call.
+SLOWED = {
+    "open": ("PubSub", "connect", None),
+    "confirmations": ("PubSub", "get_message", None),
+    "marker": ("Redis", "execute_command", "GET lf:alive"),
+    "gap": ("Redis", "execute_command", "SET lf:gap"),
+    "marker-write": ("Redis", "execute_command", "SET lf:alive"),
+    "ping": ("PubSub", "ping", None),
+}
+
+
+@pytest.mark.spec(CLIENTS)
+@pytest.mark.asyncio
+async def test_each_step_of_the_connect_has_its_own_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+    direct: redis.Redis,
+    build: Callable[[str], PubSubBackend],
+    library: str,
+    bus_url: str,
+) -> None:
+    # Every step takes 60% of PUBLISH_TIMEOUT: each is in time, and no two together are.
+    monkeypatch.setattr(conf, "PUBLISH_TIMEOUT", 2.0)
+    direct.delete("lf:alive")
+    classes: dict[str, Any] = {
+        "PubSub": import_module(f"{library}.asyncio.client").PubSub,
+        "Redis": import_module(f"{library}.asyncio").Redis,
+    }
+    slowed: list[str] = []
+
+    def slow(owner: Any, name: str) -> None:
+        original = getattr(owner, name)
+
+        async def hooked(this: Any, *args: Any, **kwargs: Any) -> Any:
+            command = " ".join(str(arg) for arg in args[:2])
+            for step, (on, called, which) in SLOWED.items():
+                if classes[on] is owner and called == name and which in {None, command} and step not in slowed:
+                    slowed.append(step)
+                    await asyncio.sleep(0.6 * conf.PUBLISH_TIMEOUT)
+            return await original(this, *args, **kwargs)
+
+        monkeypatch.setattr(owner, name, hooked)
+
+    for on, called in {(on, called) for on, called, _ in SLOWED.values()}:
+        slow(classes[on], called)
+    backend = build(bus_url)
+
+    # The first connect: one that failed would make this subscribe raise.
+    await asyncio.wait_for(backend.subscribe([a_topic()]), 30)
+
+    assert sorted(slowed) == sorted(SLOWED)
+
+
+@pytest.mark.spec(CLIENTS)
+@pytest.mark.timeout(60)
+@pytest.mark.asyncio
+async def test_confirmations_that_keep_arriving_may_take_longer_than_publish_timeout(
+    monkeypatch: pytest.MonkeyPatch, sent: Sent, build: Callable[[str], PubSubBackend], bus_proxy: Proxy, bus_url: str
+) -> None:
+    monkeypatch.setattr(conf, "PUBLISH_TIMEOUT", 0.5)
+    # What the bus sends arrives 100 bytes every 10 ms: one batch of 300 confirmations,
+    # about 65 bytes each, takes about 2 s, with one arriving every few milliseconds.
+    bus_proxy.slice(100, 10)
+    backend = build(bus_proxy.url_for(bus_url))
+
+    started = time.monotonic()
+    await asyncio.wait_for(backend.subscribe([a_topic() for _ in range(300)]), 30)
+
+    assert time.monotonic() - started > 2 * conf.PUBLISH_TIMEOUT
+    # One connect: a failed one would have raised, or sent the batch again.
+    assert sent.take().count(("SUBSCRIBE",)) == 1
+
+
+@pytest.mark.spec(TIME)
+@pytest.mark.asyncio
+async def test_while_the_bus_doesnt_answer_the_confirmed_time_stops(
+    monkeypatch: pytest.MonkeyPatch, build: Callable[[str], PubSubBackend], bus_proxy: Proxy, bus_url: str
+) -> None:
+    # The stall is noticed within a second, and every attempt in it fails after half a second.
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 0.2)
+    monkeypatch.setattr(conf, "PUBLISH_TIMEOUT", 0.5)
+    backend = build(bus_proxy.url_for(bus_url))
+    subscription = await backend.subscribe([a_topic()])
+
+    stalled = now_ms()
+    bus_proxy.stall()
+    seen = []
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        seen.append(backend.confirmed_time())
+        await asyncio.sleep(0.05)
+    healed = now_ms()
+    bus_proxy.heal()
+
+    assert max(seen) <= stalled
+    assert await next_item(subscription, within=RECONNECT_SECONDS) is REFRESH_ALL
+    assert backend.confirmed_time() >= healed
 
 
 # ---- logging ----

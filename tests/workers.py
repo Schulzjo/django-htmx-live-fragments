@@ -7,6 +7,7 @@ production, so a test changes data through the server and never through the ORM 
 from __future__ import annotations
 
 import http.client
+import json
 import signal
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import time
 import uuid
 from http import HTTPStatus
 from pathlib import Path
+from typing import IO
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 from urllib.parse import urlsplit
@@ -42,8 +44,9 @@ WARNINGS = ("-W", "error", "-W", "ignore:StreamingHttpResponse must consume sync
 class Worker:
     """One uvicorn process serving the test project; `url` is its base URL, without a trailing slash.
 
-    With no `backend`, it serves `MemoryBackend` on `:memory:`, as `live_url` does. Its stderr
-    is the test process's, so pytest shows what it logged with the test that failed.
+    With no `backend`, it serves `MemoryBackend` on `:memory:`, as `live_url` does. Each line
+    of its stderr is kept in `logged` and written to this process's, so pytest shows what it
+    logged with the test that failed.
     """
 
     def __init__(
@@ -65,6 +68,8 @@ class Worker:
             self.arguments += ["--database", str(database)]
         self.process: subprocess.Popen[str] | None = None
         self.url = ""
+        self.logged: list[str] = []
+        self._forwarding: threading.Thread | None = None
 
     def start(self) -> None:
         """Starts the process, and returns once it accepts connections."""
@@ -75,9 +80,12 @@ class Worker:
             cwd=ROOT,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
         )
         assert self.process.stdout is not None
+        self._forwarding = threading.Thread(target=self._forward, args=(self.process.stderr,), daemon=True)
+        self._forwarding.start()
         # The server prints its port once it accepts connections. If it never does, the
         # timer ends it, and the read returns nothing.
         timer = threading.Timer(STARTUP_SECONDS, self.process.kill)
@@ -105,10 +113,18 @@ class Worker:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
-        for pipe in (process.stdin, process.stdout):
+        if self._forwarding is not None:
+            # The pipe ends once the process has: what it logged last is kept too.
+            self._forwarding.join(timeout=STOP_SECONDS)
+        for pipe in (process.stdin, process.stdout, process.stderr):
             if pipe is not None:
                 pipe.close()
         return process.returncode
+
+    def _forward(self, stderr: IO[str]) -> None:
+        for line in stderr:
+            self.logged.append(line)
+            sys.stderr.write(line)
 
     def post(self, path: str, data: dict[str, str]) -> tuple[int, str]:
         """A form `POST` to this worker: its status and body, whatever the status."""
@@ -121,6 +137,16 @@ class Worker:
             return response.status, response.read().decode()
         finally:
             connection.close()
+
+
+def serve_options(settings: dict[str, object] | None = None, liveness_interval: float | None = None) -> list[str]:
+    """More arguments of `serve.py`: keys added to `LIVE_FRAGMENTS`, and the worker's `LIVENESS_INTERVAL`."""
+    options = []
+    if settings:
+        options += ["--settings", json.dumps(settings)]
+    if liveness_interval is not None:
+        options += ["--liveness-interval", str(liveness_interval)]
+    return options
 
 
 def create_note(worker: Worker) -> int:
@@ -159,7 +185,8 @@ def reopen(worker: Worker, ref: str, last_id: int, within: float) -> HttpStream:
     deadline = time.monotonic() + within
     while True:
         headers = {"Last-Event-ID": str(last_id)}
-        stream = HttpStream(f"{worker.url}/_live/stream/?f={ref}&since={last_id}", headers)
+        # A connect waits for an attempt of the listener under way, and up to CONNECT_TIMEOUT.
+        stream = HttpStream(f"{worker.url}/_live/stream/?f={ref}&since={last_id}", headers, within=REQUEST_SECONDS)
         if stream.status != HTTPStatus.SERVICE_UNAVAILABLE or time.monotonic() > deadline:
             break
         stream.close()
