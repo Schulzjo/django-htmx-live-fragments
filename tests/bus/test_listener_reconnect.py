@@ -11,11 +11,13 @@ workers are in tests/bus/test_bus_faults.py and tests/bus/test_bus_stalls.py.
 from __future__ import annotations
 
 import asyncio
+import gc
 import hashlib
 import logging
 import re
 import time
 import uuid
+import warnings
 from importlib import import_module
 from typing import TYPE_CHECKING
 from typing import Any
@@ -191,8 +193,7 @@ async def test_a_dropped_connection_reconnects_and_sends_refresh_all(
     backend.publish(b)
     assert await next_item(first) == a
     assert await next_item(second) == b
-    # redis-py's PubSub reconnected and resubscribed by itself before it raised: closed, it
-    # leaves one subscription connection, the new one.
+    # A PubSub that connected again by itself would leave a second subscription connection.
     (new,) = opened_since(direct, before)
     assert new != old
 
@@ -232,6 +233,31 @@ async def test_a_closed_subscription_gets_nothing_after_a_reconnect(
 
     assert await next_item(other) is REFRESH_ALL
     assert gone.queue.empty()
+
+
+@pytest.mark.spec(CLIENTS)
+@pytest.mark.asyncio
+async def test_an_unsubscribe_sent_as_the_connection_drops_opens_no_connection_behind_the_listener(
+    build: Callable[[str], PubSubBackend], bus_url: str
+) -> None:
+    backend = build(bus_url)
+    with warnings.catch_warnings(record=True) as caught:
+        # A socket its owner drops unclosed warns when it is collected.
+        warnings.simplefilter("always", ResourceWarning)
+        for attempt in range(3):
+            kept = await backend.subscribe([a_topic()])
+            gone = await backend.subscribe([a_topic()])
+            listener = backend._listeners[asyncio.get_running_loop()]  # noqa: SLF001
+            # Its UNSUBSCRIBE is scheduled, and goes out on the connection dropped in the same turn.
+            await gone.close()
+            listener.pubsub.connection._writer.transport.abort()  # noqa: SLF001
+
+            assert await next_item(kept) is REFRESH_ALL, attempt
+            await kept.close()
+            gc.collect()
+
+    unclosed = [str(warning.message) for warning in caught if "StreamWriter" in str(warning.message)]
+    assert not unclosed, unclosed
 
 
 @pytest.mark.spec(BACKENDS)
@@ -598,8 +624,7 @@ async def test_a_reconnect_checks_the_marker_again(
     kill(direct, listener)
 
     assert await next_item(subscription, within=RECONNECT_SECONDS) is REFRESH_ALL
-    # redis-py's old PubSub resubscribes by itself before it raises, so only the tail is the listener's connect.
-    assert sent.take()[-5:] == [("SUBSCRIBE",), ("GET", "lf:alive"), ("SET", "lf:gap"), ("SET", "lf:alive"), ("PING",)]
+    assert sent.take() == [("SUBSCRIBE",), ("GET", "lf:alive"), ("SET", "lf:gap"), ("SET", "lf:alive"), ("PING",)]
     assert direct.get("lf:alive") == b"1"
 
 

@@ -137,6 +137,11 @@ class PubSubBackend(Backend):
         async_no_retries = self._library.asyncio.retry.Retry(self._library.backoff.NoBackoff(), 0)
         self._command_kwargs = {**asyncio_pool.connection_kwargs, "retry": async_no_retries}
         self._subscription_kwargs = {**self._command_kwargs, "socket_timeout": None}
+        # A PubSub reconnects in its retry's failure handler even with no retries, and the
+        # socket it opens when a command meets a dropped connection is left unclosed; a retry
+        # that handles no error never calls it.
+        no_reconnect = self._library.asyncio.retry.Retry(self._library.backoff.NoBackoff(), 0, supported_errors=())
+        self._pubsub_kwargs = {**self._subscription_kwargs, "retry": no_reconnect}
         # Each running listener, by its event loop; a listener removes itself when it stops.
         self._listeners: dict[asyncio.AbstractEventLoop, _Listener] = {}
 
@@ -369,7 +374,7 @@ class _Listener:
     def _new_pubsub(self) -> Any:
         # A new one for each connect, on a pool of its own: a PubSub that reconnects
         # resubscribes every channel it knows in one SUBSCRIBE, which the bus may cut.
-        pool = self.backend._asyncio_pool(self.backend._subscription_kwargs)  # noqa: SLF001
+        pool = self.backend._asyncio_pool(self.backend._pubsub_kwargs)  # noqa: SLF001
         return self.library.asyncio.client.PubSub(connection_pool=pool)
 
     def add(self, subscription: _PubSubSubscription) -> None:
@@ -648,8 +653,8 @@ class _Listener:
             for subscription in self.fan_out.get(channel, ()):
                 subscription._put(subscription.channels[channel])  # noqa: SLF001
         elif kind == "subscribe" and channel in self.waiting:
-            # A confirmation nothing waits for comes from the library's own resubscribe, as
-            # redis-py's PubSub does once on a dropped connection before it raises.
+            # A confirmation nothing waits for comes from the library's own resubscribe: a
+            # PubSub whose connection dropped connects again, and resubscribes, on its next send.
             self.progress = self.loop.time()
             self.subscribed.add(channel)
             for left, done in self.waiting.pop(channel):

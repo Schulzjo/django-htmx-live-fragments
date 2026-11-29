@@ -74,8 +74,6 @@ class BusStreamMachine(StreamMachine):
             direct.flushdb()
             direct.set("lf:alive", 1)
         self.barriers = 0
-        # The PubSub whose connection the machine dropped, until the listener has replaced it.
-        self.dropped_pubsub: object | None = None
         # Each open stream's subscription, by the stream's id.
         self.subscription_of: dict[int, Subscription] = {}
 
@@ -91,12 +89,10 @@ class BusStreamMachine(StreamMachine):
         Dropped on this side: a listener whose streams have no topics has subscribed nothing,
         and the server lists its connection as an ordinary client's.
         """
-        pubsub = self.bus._listeners[self.loop].pubsub  # noqa: SLF001
-        connection = pubsub.connection
+        connection = self.bus._listeners[self.loop].pubsub.connection  # noqa: SLF001
         # None, or closing, while the listener already reconnects: it sends REFRESH_ALL anyway.
         if connection is not None and connection._writer is not None:  # noqa: SLF001
             connection._writer.transport.abort()  # noqa: SLF001
-            self.dropped_pubsub = pubsub
 
     @rule(topic=st.sampled_from(TOPICS))
     def arm_next_reconnect(self, topic: str) -> None:
@@ -139,13 +135,6 @@ class BusStreamMachine(StreamMachine):
         listener = self.bus._current_listener()  # noqa: SLF001
         lost = self.bus._library.ConnectionError  # noqa: SLF001
         async with asyncio.timeout(5 * TIMEOUT):
-            # A SUBSCRIBE sent before the listener has seen the drop makes redis-py reconnect the
-            # connection twice, once in the send and once in the listener's read, and drop the
-            # first new socket unclosed.
-            # The listener sets no event when it loses its connection, only replaces its PubSub.
-            while listener.pubsub is self.dropped_pubsub:  # noqa: ASYNC110
-                await asyncio.sleep(0)
-            self.dropped_pubsub = None
             while True:
                 await listener.live.wait()
                 self.barriers += 1
