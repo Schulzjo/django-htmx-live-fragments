@@ -3,6 +3,8 @@
 import json
 import os
 
+from tests import htmx
+
 SECRET_KEY = "tests-only-not-secret"  # noqa: S105
 DEBUG = False
 USE_TZ = True
@@ -40,6 +42,9 @@ DATABASES = {
 
 STATIC_URL = "static/"
 
+# The htmx the base template loads; an unknown version stops the server from starting.
+LF_TEST_HTMX = htmx.requested()
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 TEMPLATES = [
@@ -50,6 +55,7 @@ TEMPLATES = [
             "context_processors": [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
+                "tests.project.testapp.context_processors.htmx",
             ],
         },
     },
