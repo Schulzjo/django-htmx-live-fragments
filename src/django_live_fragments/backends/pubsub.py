@@ -166,7 +166,7 @@ class PubSubBackend(Backend):
 
     def publish(self, topic: str) -> None:
         deadline = time.monotonic() + conf.PUBLISH_TIMEOUT
-        ms = str(int(time.time() * 1000))
+        ms = str(_now_ms())
         commands: list[tuple[object, ...]] = [
             ("MULTI",),
             ("SET", f"lf:last:{_hashed(topic)}", ms, "EX", int(conf.LAST_PUBLISHED_TTL)),
@@ -336,6 +336,9 @@ class _Listener:
             connection_pool=backend._asyncio_pool(backend._subscription_kwargs)  # noqa: SLF001
         )
         self.fan_out: dict[str, set[_PubSubSubscription]] = {}
+        # Every subscription served, also one of no topics, which no channel fans out to: each
+        # gets REFRESH_ALL after a reconnect and CLOSED when the listener stops.
+        self.serving: set[_PubSubSubscription] = set()
         # Channels that lost their last subscription, for the task that unsubscribes them.
         self.unused: set[str] = set()
         self.unsubscribing: asyncio.Task[None] | None = None
@@ -370,10 +373,12 @@ class _Listener:
         return self.library.asyncio.client.PubSub(connection_pool=pool)
 
     def add(self, subscription: _PubSubSubscription) -> None:
+        self.serving.add(subscription)
         for channel in subscription.channels:
             self.fan_out.setdefault(channel, set()).add(subscription)
 
     def forget(self, subscription: _PubSubSubscription) -> None:
+        self.serving.discard(subscription)
         for channel in subscription.channels:
             subscribed = self.fan_out.get(channel)
             if subscribed is not None:
@@ -477,7 +482,7 @@ class _Listener:
         return error
 
     def _subscriptions(self) -> set[_PubSubSubscription]:
-        return {subscription for subscribed in self.fan_out.values() for subscription in subscribed}
+        return set(self.serving)
 
     async def _run(self) -> None:
         # Every attempt after the first is a reconnect, also after a first connect that failed.

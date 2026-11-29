@@ -199,6 +199,43 @@ async def test_a_dropped_connection_reconnects_and_sends_refresh_all(
 
 @pytest.mark.spec(BACKENDS)
 @pytest.mark.asyncio
+async def test_a_subscription_of_no_topics_gets_refresh_all_after_a_reconnect(
+    direct: redis.Redis, build: Callable[[str], PubSubBackend], bus_url: str
+) -> None:
+    backend = build(bus_url)
+    before = subscription_clients(direct)
+    # A stream whose refs have no topics: subscribed, though no channel fans out to it.
+    topicless = await backend.subscribe([])
+    other = await backend.subscribe([a_topic()])
+    (old,) = opened_since(direct, before)
+
+    kill(direct, old)
+
+    assert await next_item(other) is REFRESH_ALL
+    assert await next_item(topicless) is REFRESH_ALL
+
+
+@pytest.mark.spec(BACKENDS)
+@pytest.mark.asyncio
+async def test_a_closed_subscription_gets_nothing_after_a_reconnect(
+    direct: redis.Redis, build: Callable[[str], PubSubBackend], bus_url: str
+) -> None:
+    backend = build(bus_url)
+    before = subscription_clients(direct)
+    # Of no topics, so only the listener's own count of what it serves can still name it.
+    gone = await backend.subscribe([])
+    await gone.close()
+    other = await backend.subscribe([a_topic()])
+    (old,) = opened_since(direct, before)
+
+    kill(direct, old)
+
+    assert await next_item(other) is REFRESH_ALL
+    assert gone.queue.empty()
+
+
+@pytest.mark.spec(BACKENDS)
+@pytest.mark.asyncio
 async def test_a_reconnect_after_a_connect_starts_again_at_once(
     monkeypatch: pytest.MonkeyPatch, direct: redis.Redis, build: Callable[[str], PubSubBackend], bus_url: str
 ) -> None:
