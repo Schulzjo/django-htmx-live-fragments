@@ -17,6 +17,11 @@ and leave worktrees behind. Read only; this procedure changes nothing.
    `.plans/spike-<slug>.md` note or none.
 5. **Leftovers:** worktrees under `.plans/worktrees/` whose branch is merged or whose spike
    is ticked; rows of `.reviews/ledger.md` still `deferred` though a merged PR names them.
+6. **An auto run:** `.plans/auto/status.json` and the last lines of `.plans/auto/run.log`,
+   and whether `.plans/auto/lock` exists (a run is going on). A `held` or `blocked`
+   outcome is what a session waits for (item 1 below: answer, or act, in the session the
+   log names). A `phase-done` puts reviewing `.plans/auto/phase-<n>-digest.md` before
+   starting the next phase.
 
 A session that is waiting for answers can't be seen from here. The session running this
 procedure knows its own questions; any other is mentioned only as "a session that asked
@@ -30,7 +35,8 @@ you questions waits for the answers there".
    whose CI fails goes back to the session that opened it, or to a new `/impl-pr <branch>`.
 3. **Sessions to start**, each a new session, with its exact command:
    - `/impl-pr`: when the lowest open phase has an unticked PR. If that PR builds on one
-     still open, it comes after merging it ("after #21: `/impl-pr`").
+     still open, it comes after merging it ("after #21: `/impl-pr`"). Where several PRs
+     of the phase are left, offer `.claude/auto-run.sh` beside it, in a terminal.
    - `/spike <branch>`: an unticked spike without a note.
    - `/impl-plan <phases>`: a phase whose file says `Revise before posting` once what it
      waits for is done (its spikes ticked, their spec PRs merged).
@@ -39,7 +45,8 @@ you questions waits for the answers there".
 
 **In parallel:** `/spike` works in its own worktree and `/impl-plan` writes only in
 `.plans/`, so either can run beside one `/impl-pr`. Two `/impl-pr` sessions never run at
-once: they share the main checkout, and a phase's PRs build on each other.
+once: they share the main checkout, and a phase's PRs build on each other. An auto run is
+an `/impl-pr` too.
 
 ## The block
 
