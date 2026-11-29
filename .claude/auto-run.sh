@@ -93,10 +93,12 @@ start_session() {
 
 preflight() {
   [ -z "$(git status --porcelain)" ] || { log "the main checkout has changes: $(git status --short | head -3 | tr '\n' ' ')"; return 1; }
+  # `claude agents` also lists every interactive session ever left open, as `idle` with no
+  # `state`: only one that isn't idle (working, or waiting for an answer) holds the checkout.
   local busy
   busy=$(claude agents --json 2>/dev/null | jq -r --arg cwd "$ROOT" \
-         '[.[] | select(.cwd == $cwd and .state != "done")] | length')
-  [ "${busy:-0}" = 0 ] || { log "another session is working in $ROOT"; return 1; }
+         '[.[] | select(.cwd == $cwd and .status != "idle")] | map(.name) | join(", ")')
+  [ -z "$busy" ] || { log "another session is working in $ROOT: $busy"; return 1; }
   docker compose up -d --wait >/dev/null 2>&1 || { log "docker compose up failed: is Docker running?"; return 1; }
 }
 
