@@ -1,13 +1,15 @@
 ---
 name: impl-pr
-description: Implement one PR of a phase of the initial implementation, end to end - plan (stopping for the maintainer only where it needs a decision), marked tests seen to fail, code, checks, one bounded review, the PR opened for the maintainer to merge. Run in a new session per PR.
-argument-hint: "[branch from the phase issue, e.g. feat/settings; default: the next unticked PR]"
+description: Implement one PR of a phase of the initial implementation, end to end - plan (stopping for the maintainer only where it needs a decision), marked tests seen to fail, code, checks, one bounded review, the PR opened for the maintainer to merge. With `auto` (as `.claude/auto-run.sh` starts it), it decides what doesn't need the maintainer and merges its own PR through a fixed gate. Run in a new session per PR.
+argument-hint: "[auto] [branch from the phase issue, e.g. feat/settings; default: the next unticked PR]"
 disable-model-invocation: true
 ---
 
 Implement the PR `$ARGUMENTS` of the initial implementation (with none given, the next one:
 step 1), following AGENTS.md's *How a change is made*. Read AGENTS.md first; its
-non-negotiables, conventions and traps apply to every line you write.
+non-negotiables, conventions and traps apply to every line you write. If `$ARGUMENTS`
+starts with the word `auto`, this run is in **auto mode** (below), and wherever this file
+says `$ARGUMENTS` it means the branch after that word, or none.
 
 **Before anything else:** if this conversation already contains work on another PR, stop
 and ask the maintainer to start a new session. One PR, one session, one branch. A
@@ -16,6 +18,59 @@ and ask the maintainer to start a new session. One PR, one session, one branch. 
 The phase issue says *what* this PR builds; the spec says *how it behaves*. You add the
 code and the tests, never design. The spec is the finished design of 0.1.0: don't review
 it, don't extend it.
+
+## Auto mode
+
+`.claude/auto-run.sh` starts `/impl-pr auto` PR after PR, each in a background session the
+maintainer can follow and answer through Remote Control. Everything below holds, with
+these differences:
+
+- **The last word is a status file.** Before the final message, write
+  `.plans/auto/status.json`: `{"outcome": …, "branch": …, "pr": <number or null>,
+  "reason": "<one sentence>"}`. The driver reads only this file. The outcomes:
+  - `merged`: the merge gate below held and the PR is merged; the driver starts the next.
+  - `phase-done`: the same, for the phase's last PR (its description says `Closes #N`).
+  - `held`: a hard stop waits for the maintainer's answer. Not final: write the final
+    outcome once the answer is in and the run is done.
+  - `blocked`: the run can't go on without the maintainer. Each "stop and say" before
+    section 2 is one, and so are a check that still fails, CI that can't run and a merge
+    gate that doesn't hold. The PR, if there is one, stays open.
+- **Four stops still ask; the others are decided.** Of section 2's stops these need the
+  maintainer: a change to a non-negotiable or an import non-negotiable 1 doesn't allow; a
+  test of a non-negotiable that allows more than it names; a public name the spec doesn't
+  list; a proposed split. For those, write the status `held` with the question as its
+  reason, send a `PushNotification` if the tool is there, and ask with `AskUserQuestion`
+  as section 2 says; the answer is acted on as in any session. Every other stop of
+  sections 2 and 4 (a spec edit the phase plan doesn't name, a change to what merged code
+  does, a spec that can't be built as written) takes your recommended option: make the
+  change the answer would make, name it in the report and the PR description as section 4
+  says, and add it to `.plans/auto/decisions.md`.
+- **`.plans/auto/decisions.md`** gets, per PR, a heading with the PR's number and title,
+  and one line per decision taken without the maintainer, the plan's own questions
+  included: "<the question>? Taken: <answer>." The maintainer reads it at the phase's end.
+- **CI must finish.** Wait until every check has a result. A failing check is fixed on the
+  branch, section 5 rerun and pushed; still failing after two such pushes, the run is
+  `blocked`. Checks that don't start, a billing or runner notice, or every check failing
+  within seconds: `blocked` at once, with what GitHub says.
+- **The merge gate:** all of these, checked by commands, not judged.
+  1. Every check of `gh pr checks <n>` passes, on the commit pushed last
+     (`gh pr view <n> --json headRefOid` equals `git rev-parse HEAD`).
+  2. `gh pr view <n> --json mergeable,mergeStateStatus` says `MERGEABLE` and `CLEAN`.
+  3. No *wrong* finding is left unfixed. A *hollow* or *missing* one in *Notes* is fine.
+  4. No hard stop is unanswered, and section 5's spec report shows this PR's sections and
+     required tests.
+
+  Then `gh pr merge <n> --squash` (the repository takes the PR's title and description as
+  the commit), `git switch initial-implementation && git pull`, and check that
+  `git log -1 --format=%B` has exactly one `Co-authored-by` line; if not, say so in the
+  status's reason (the merge stands). Nothing in this mode merges into `main`.
+- **The report** is section 7's, without the *Next for you* block. In its place, one line:
+  what the driver does next ("The auto run goes on with the next PR", or "The auto run
+  stops: <reason>").
+- **At `phase-done`,** also write `.plans/auto/phase-<n>-digest.md`, for the maintainer's
+  review of the phase: each PR of the phase with its number, title and size; the spec
+  edits; the phase's lines of `decisions.md`; the review findings left unfixed. At most
+  two screens, with links rather than copies.
 
 ## 1. Find the PR and read what it builds
 
@@ -139,7 +194,9 @@ In this order, all of them, and fix until they pass:
    `uv run mypy`.
 2. `uv run pytest`, the whole server tier. Then `-m bus` (with `docker compose up -d
    --wait` and `LF_TEST_BUS_URLS` as AGENTS.md shows) and `-m browser` if the PR touches
-   those tiers, and in the browser whenever non-negotiable 5 asks for it.
+   those tiers, and in the browser whenever non-negotiable 5 asks for it. The whole bus
+   tier takes about 15 minutes: until the review's last fix, run only the bus files the
+   change touches, and the whole tier once, after that fix, before the push.
 3. `uv run pytest --spec-report`: each of this PR's sections shows its marked tests and
    each of its required tests says `written`. If not, the PR isn't done.
 4. If the PR's block names a mutmut run: add the modules it names to `only_mutate` in
@@ -199,9 +256,10 @@ the commit message is the PR's title and description without its `Co-Authored-By
 (AGENTS.md step 4: the squash merge would add a second one), and every later commit on the
 branch has none either. Open it against
 `initial-implementation` with the description's title and the rest as its body (`gh pr
-create --base initial-implementation --title … --body-file …`), and wait for CI (`gh pr
-checks --watch`). A failing check is fixed on the branch, section 5 rerun, and pushed; if
-it still fails, say so in the report.
+create --base initial-implementation --title … --body-file …`), and wait until every check
+has a result (`gh pr checks --watch`). A failing check is fixed on the branch, section 5
+rerun, and pushed; if it still fails, say so in the report. CI that didn't run (checks
+that never start, a billing or runner notice) is the report's first line.
 
 Then report in chat, briefly:
 
@@ -218,5 +276,5 @@ End the report with the **Next for you** block of `.claude/next-steps.md`, built
 repository's state after this PR opened.
 
 Stop there: the maintainer reviews the PR and merges it, or asks for changes in this
-session. The PR's box in the phase issue is ticked by the next `/impl-pr` once the PR is
+session. In auto mode the merge gate decides instead, and the status file comes last. The PR's box in the phase issue is ticked by the next `/impl-pr` once the PR is
 merged (step 1).

@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Runs `/impl-pr auto` PR after PR, each in a new background session with Remote Control on,
+# so each one shows in claude.ai/code and the Claude app while it runs. It goes on while each
+# PR merges by itself, and stops at the end of the phase, at a PR that can't merge on its own,
+# or when its budget is used. At a usage limit it waits for the reset and resumes the session.
+#
+# Run it from the main checkout, in a terminal left open (the Mac is kept awake meanwhile):
+#   .claude/auto-run.sh                        # at most 4 PRs, within the current phase
+#   .claude/auto-run.sh --max-prs 8 --until '2026-12-01 07:00' --across-phases
+# Its log is .plans/auto/run.log; each session's last word is .plans/auto/status.json.
+set -euo pipefail
+
+MAX_PRS=4
+UNTIL=""
+MODEL="opus"
+ACROSS_PHASES=0
+POLL=${AUTO_RUN_POLL:-60}            # seconds between looks at the session
+LIMIT_WAIT=${AUTO_RUN_LIMIT_WAIT:-900}     # seconds to wait at a usage limit when its reset time can't be read
+MAX_RESUMES=30     # usage-limit resumes per PR, about 7 h at LIMIT_WAIT
+MAX_HOURS_PER_PR=10
+
+die() { echo "auto-run: $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --max-prs) MAX_PRS="$2"; shift 2 ;;
+    --until) UNTIL="$2"; shift 2 ;;
+    --model) MODEL="$2"; shift 2 ;;
+    --across-phases) ACROSS_PHASES=1; shift ;;
+    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option $1 (see --help)" ;;
+  esac
+done
+
+command -v claude >/dev/null || die "claude is not on PATH"
+command -v jq >/dev/null || die "jq is not on PATH (brew install jq)"
+
+ROOT=$(git rev-parse --show-toplevel)
+[ "$(git -C "$ROOT" rev-parse --git-dir)" = "$(git -C "$ROOT" rev-parse --git-common-dir)" ] \
+  || die "run it from the main checkout, not from a worktree: /impl-pr works there"
+cd "$ROOT"
+
+UNTIL_EPOCH=""
+if [ -n "$UNTIL" ]; then
+  UNTIL_EPOCH=$(date -j -f '%Y-%m-%d %H:%M' "$UNTIL" +%s 2>/dev/null) \
+    || die "--until takes 'YYYY-MM-DD HH:MM'"
+fi
+
+AUTO=.plans/auto
+STATUS=$AUTO/status.json
+LOG=$AUTO/run.log
+mkdir -p "$AUTO"
+mkdir "$AUTO/lock" 2>/dev/null || die "another auto run holds $AUTO/lock (remove it if none runs)"
+trap 'rmdir "$AUTO/lock" 2>/dev/null || true' EXIT
+
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$LOG" >&2; }
+notify() {
+  local msg=${1//\"/}
+  osascript -e "display notification \"$msg\" with title \"auto-run\"" >/dev/null 2>&1 || true
+  log "notify: $1"
+}
+agent() { claude agents --json 2>/dev/null | jq -r --arg id "$1" ".[] | select(.id == \$id) | .$2" ; }
+outcome() { [ -f "$STATUS" ] && jq -r '.outcome // empty' "$STATUS" 2>/dev/null || true; }
+plain_logs() { claude logs "$1" 2>/dev/null | sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' | tail -c 20000; }
+
+# Seconds until the reset a usage-limit message names ("resets 5:40pm"), or LIMIT_WAIT.
+seconds_to_reset() {
+  printf '%s' "$1" | python3 -c '
+import sys, re, datetime as dt
+found = re.findall(r"resets (\d{1,2})(?::(\d{2}))? ?([ap])m", sys.stdin.read(), re.I)
+if not found:
+    sys.exit(1)
+h, mi, ap = found[-1]
+hour = int(h) % 12 + (12 if ap.lower() == "p" else 0)
+now = dt.datetime.now()
+at = now.replace(hour=hour, minute=int(mi or 0), second=0, microsecond=0)
+if at <= now:
+    at += dt.timedelta(days=1)
+print(int((at - now).total_seconds()) + 120)
+' 2>/dev/null || echo "$LIMIT_WAIT"
+}
+
+# Prints the id of a new background session running $1 as its prompt.
+start_session() {
+  local prompt="$1" label="$2" out id
+  shift 2
+  out=$(claude --bg --remote-control "$label" -n "$label" --model "$MODEL" \
+        --permission-mode auto "$@" "$prompt" 2>&1) || { log "claude --bg failed: $out"; return 1; }
+  id=$(LC_ALL=C sed -nE 's/.*backgrounded[^[:alnum:]]*([0-9a-f]+).*/\1/p' <<<"$out" | head -1)
+  [ -n "$id" ] || { log "no session id in: $out"; return 1; }
+  echo "$id"
+}
+
+preflight() {
+  [ -z "$(git status --porcelain)" ] || { log "the main checkout has changes: $(git status --short | head -3 | tr '\n' ' ')"; return 1; }
+  local busy
+  busy=$(claude agents --json 2>/dev/null | jq -r --arg cwd "$ROOT" \
+         '[.[] | select(.cwd == $cwd and .state != "done")] | length')
+  [ "${busy:-0}" = 0 ] || { log "another session is working in $ROOT"; return 1; }
+  docker compose up -d --wait >/dev/null 2>&1 || { log "docker compose up failed: is Docker running?"; return 1; }
+}
+
+caffeinate -dimsu -w $$ &
+
+merged=0
+log "start: at most $MAX_PRS PRs${UNTIL:+, none started after $UNTIL}, model $MODEL$([ $ACROSS_PHASES = 1 ] && echo ', across phases')"
+
+while :; do
+  if [ "$merged" -ge "$MAX_PRS" ]; then log "stop: $merged PRs merged, the budget"; break; fi
+  if [ -n "$UNTIL_EPOCH" ] && [ "$(date +%s)" -ge "$UNTIL_EPOCH" ]; then log "stop: past $UNTIL"; break; fi
+  preflight || { notify "Stopped before PR $((merged + 1)): see $LOG"; exit 1; }
+
+  rm -f "$STATUS"
+  label="auto PR $((merged + 1)) · $(date '+%m-%d %H:%M')"
+  id=$(start_session "/impl-pr auto" "$label") || { notify "Could not start a session: see $LOG"; exit 1; }
+  sid=$(agent "$id" sessionId)
+  log "started $id ($label), session $sid"
+  started=$(date +%s); resumes=0; held_told=""
+
+  while :; do
+    sleep "$POLL"
+    out=$(outcome)
+    case "$out" in
+      merged|phase-done|blocked) break ;;
+      held)
+        if [ -z "$held_told" ]; then
+          notify "PR $((merged + 1)) waits for your answer, in session '$label'"
+          held_told=1
+        fi
+        continue ;;
+    esac
+    if [ $(( $(date +%s) - started )) -gt $(( MAX_HOURS_PER_PR * 3600 )) ]; then
+      out="overdue"; break
+    fi
+    state=$(agent "$id" state)
+    [ -z "$state" ] || [ "$state" = done ] || continue
+
+    # The session's turn ended without a final status: a usage limit, or it stopped.
+    sleep 5; out=$(outcome)
+    case "$out" in merged|phase-done|blocked|held) continue ;; esac
+    text=$(plain_logs "$id")
+    if grep -Eiq "hit your .{0,20}limit|usage limit|limit · resets" <<<"$text" && [ "$resumes" -lt "$MAX_RESUMES" ]; then
+      wait_s=$(seconds_to_reset "$text")
+      log "usage limit: waiting $((wait_s / 60)) min, then resuming $sid"
+      sleep "$wait_s"
+      # Resuming a session that is still listed starts a copy beside it: wait until it's gone.
+      claude stop "$id" >/dev/null 2>&1 || true
+      for _ in $(seq 30); do [ -z "$(agent "$id" state)" ] && break; sleep 2; done
+      id=$(start_session "Continue the /impl-pr auto run where it stopped." "$label" --resume "$sid") \
+        || { notify "Could not resume $sid: see $LOG"; exit 1; }
+      sid=$(agent "$id" sessionId)
+      log "resumed as $id, session $sid"
+      resumes=$((resumes + 1))
+      continue
+    fi
+    out="ended"; break
+  done
+
+  reason=$( [ -f "$STATUS" ] && jq -r '[.branch, (.pr // "" | tostring), .reason] | map(select(. != null and . != "")) | join(" · ")' "$STATUS" 2>/dev/null || true)
+  log "PR $((merged + 1)): $out${reason:+ · $reason}"
+  case "$out" in
+    merged)
+      merged=$((merged + 1))
+      claude stop "$id" >/dev/null 2>&1 || true ;;
+    phase-done)
+      merged=$((merged + 1))
+      claude stop "$id" >/dev/null 2>&1 || true
+      if [ "$ACROSS_PHASES" = 1 ]; then continue; fi
+      notify "Phase done after $merged PRs: its digest is in $AUTO/"
+      break ;;
+    blocked)
+      notify "PR $((merged + 1)) can't merge on its own: ${reason:-see $STATUS}. Session '$label' stays open."
+      break ;;
+    overdue)
+      notify "PR $((merged + 1)) ran past $MAX_HOURS_PER_PR h. Session '$label' stays open."
+      break ;;
+    *)
+      notify "Session '$label' ended without a status: see claude logs $id"
+      break ;;
+  esac
+done
+
+log "end: $merged PRs merged in this run"

@@ -53,6 +53,12 @@ decision file the diff adds or names.
    leftover `[placeholders]` or HTML comments? Does it end with a `Co-Authored-By` trailer
    if an LLM wrote the change?
 
+## Running tests
+
+Run the bus tests in the foreground only, one file or test at a time, and leave nothing
+running when you report: they flush the servers the session that started you also runs
+its own bus tests against.
+
 ## Report
 
 **Summary:** two or three sentences.

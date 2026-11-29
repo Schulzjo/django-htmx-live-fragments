@@ -28,6 +28,7 @@ uv run mypy                              # type-check src/ and tests/, strict
 uv run pre-commit run --all-files        # every hook, as CI runs them
 uv run pytest --spec-report              # each spec section and required test, and the tests proving it
 uv run mutmut run && uv run mutmut results   # mutants of the modules in [tool.mutmut]; by hand, no gate
+.claude/auto-run.sh --max-prs 4          # /impl-pr auto, PR after PR, from the main checkout (--help)
 ```
 
 Before handing work back, run, in order: `ruff check --fix`, `ruff check`, `ruff format`,
@@ -99,7 +100,10 @@ new, later-dated file that supersedes the old one.
    content, not a phase number. `spike/` branches are never merged. PR titles are
    conventional commits (`feat: …`, `fix: …`, `feat!: …` for a breaking change).
 6. **Commit, push and merge only when the maintainer asks.** Running `/impl-pr` asks it to
-   commit, push and open its PR; merging stays with the maintainer.
+   commit, push and open its PR; merging stays with the maintainer. The one exception is
+   `/impl-pr auto`, started by `.claude/auto-run.sh`: it merges its own PR into
+   `initial-implementation` when the skill's merge gate holds. Only the maintainer merges
+   into `main`.
 7. **Never post review findings or other generated text as PR comments.** Reviews run
    locally and their findings are fixed on the branch. A finding deliberately left unfixed,
    and a browser check done by hand, are recorded in the PR description's *Notes*.
@@ -112,7 +116,11 @@ merged code does, a change to a non-negotiable or an import it doesn't allow, or
 a non-negotiable that allows more than the non-negotiable names, and otherwise ends with the PR
 open and its CI run, for the maintainer to merge. It also keeps the phase's issue
 current: it posts the issue when the phase's first PR starts, and ticks the PRs merged
-since. A phase-0 spike is run by `/spike <branch>` in a new session, in a worktree of its
+since. `.claude/auto-run.sh` runs `/impl-pr auto` PR after PR, each in a background session
+with Remote Control on: it decides what doesn't need the maintainer (listed in
+`.plans/auto/decisions.md`), asks only for a non-negotiable, a public name or a split,
+merges each PR whose gate holds, and stops at the phase's end with a digest for the
+maintainer's review. A phase-0 spike is run by `/spike <branch>` in a new session, in a worktree of its
 own, and ends with a note for the maintainer's review. Every skill ends with what the
 maintainer does next, by [`.claude/next-steps.md`](.claude/next-steps.md); `/next` says
 it at any time.
