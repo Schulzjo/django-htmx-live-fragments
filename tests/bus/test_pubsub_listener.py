@@ -420,6 +420,22 @@ async def test_a_subscribe_raises_when_the_bus_is_unreachable(build: Callable[[s
 
 
 @pytest.mark.spec(BACKENDS)
+def test_a_subscription_of_no_topics_gets_closed_when_the_listener_stops(
+    build: Callable[[str], PubSubBackend], bus_url: str
+) -> None:
+    backend = build(bus_url)
+
+    async def subscribed() -> tuple[Subscription, Subscription]:
+        # A stream whose refs have no topics: subscribed, though no channel fans out to it.
+        return await backend.subscribe([]), await backend.subscribe([a_topic()])
+
+    topicless, other = asyncio.run(subscribed())
+
+    assert other.queue.get_nowait() is CLOSED
+    assert topicless.queue.get_nowait() is CLOSED
+
+
+@pytest.mark.spec(BACKENDS)
 def test_the_listener_stops_when_its_loop_closes(
     direct: redis.Redis, build: Callable[[str], PubSubBackend], bus_url: str
 ) -> None:

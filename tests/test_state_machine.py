@@ -5,7 +5,8 @@ the stream view through `AsyncClient`, on an event loop of its own that keeps st
 open across steps, against `MemoryBackend`. It publishes through `refresh()` in real
 transactions, so `on_commit` runs or is discarded as it does in production. Time is a
 clock the machine moves, so catch-up's margin and expiry are reached in milliseconds of
-real time. The fragments touch no database.
+real time. The fragments touch no database. tests/bus/test_bus_state_machine.py runs the
+same machine against `PubSubBackend` on a real bus.
 """
 
 from __future__ import annotations
@@ -18,6 +19,9 @@ from dataclasses import field
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import ClassVar
+from typing import Protocol
+from typing import cast
 from unittest import mock
 from urllib.parse import urlencode
 
@@ -46,8 +50,11 @@ from tests.sse import StreamReader
 from tests.sse import now_ms
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Coroutine
+    from types import ModuleType
 
+    from django_live_fragments.backends.base import Subscription
     from tests.sse import Frame
 
 RANDOMISED = "acceptance.md#randomised-state-testing"
@@ -123,6 +130,18 @@ def fragments(registry: None) -> None:
             raise FragmentCodeError(msg)
 
 
+class Interleaving(Protocol):
+    """What the machine needs of its backend, as `InterleavingBackend` provides it."""
+
+    armed: dict[str, Callable[[], None]]
+    published: list[str]
+    subscriptions: list[Subscription]
+
+    def publish(self, topic: str) -> None: ...
+
+    def closed(self, subscription: Subscription) -> bool: ...
+
+
 class Stream:
     """One open stream, read in the background into its page's frames."""
 
@@ -158,8 +177,9 @@ class Page:
     stream: Stream | None = None
     # The last id while it has no stream: what its reconnect sends as `Last-Event-ID`.
     last_id: str | None = None
-    # The refs a committed publish (or a restart) owes a refresh, not yet seen refreshed.
-    owed: set[str] = field(default_factory=set)
+    # The refs a committed publish (or a restart) owes a refresh, not yet seen refreshed, each
+    # with how many frames had been read when it was last owed: only a later frame covers it.
+    owed: dict[str, int] = field(default_factory=dict)
     # The frames its streams have read since the last check.
     frames: list[Frame] = field(default_factory=list)
 
@@ -167,15 +187,23 @@ class Page:
         """Its refs a stream subscribes, or those of them on `topic`."""
         return {ref for ref in self.refs if ref in SUBSCRIBED and (topic is None or topic in SUBSCRIBED[ref])}
 
-    def refreshed(self) -> set[str]:
-        """The refs its frames since the last check refreshed: every ref after a `refresh-all`."""
+    def owe(self, refs: set[str]) -> None:
+        for ref in refs:
+            self.owed[ref] = len(self.frames)
+
+    def refreshed(self, after: int) -> set[str]:
+        """The refs the frames read from index `after` on refreshed: every ref after a `refresh-all`."""
         refs: set[str] = set()
-        for frame in self.frames:
+        for frame in self.frames[after:]:
             if frame.event == "refresh-all":
                 return set(self.refs)
             if frame.event == "refresh":
                 refs.update(json.loads(frame.data or "[]"))
         return refs
+
+    def missed(self) -> set[str]:
+        """The owed refs no frame read since they were owed has refreshed."""
+        return {ref for ref, after in self.owed.items() if ref not in self.refreshed(after)}
 
 
 def fail_after_publishing(topic: str) -> None:
@@ -191,19 +219,24 @@ def stream_url(refs: list[str], since: str) -> str:
 class StreamMachine(RuleBasedStateMachine):
     """Pages that connect, hand over, drop and reconnect, while topics are published or rolled back."""
 
-    def __init__(self) -> None:
+    # The modules whose `_now_ms` reads the wall clock: the publisher's and the stream's.
+    clocked: ClassVar[tuple[ModuleType, ...]] = (memory, stream)
+
+    def __init__(self, live_fragments: dict[str, object] | None = None) -> None:
         super().__init__()
         # The publisher's and the stream's clock, in milliseconds: set before the backend notes its start.
         self.clock = now_ms()
-        self.clocks = [mock.patch.object(module, "_now_ms", self.now) for module in (memory, stream)]
+        self.clocks = [mock.patch.object(module, "_now_ms", self.now) for module in self.clocked]
         for clock in self.clocks:
             clock.start()
         # A new settings object each example, so get_backend() builds a fresh backend.
-        self.live = override_settings(LIVE_FRAGMENTS={"BACKEND": "tests.backends.InterleavingBackend"})
+        self.live = override_settings(
+            LIVE_FRAGMENTS=live_fragments or {"BACKEND": "tests.backends.InterleavingBackend"}
+        )
         self.live.enable()
         backend = get_backend()
-        assert isinstance(backend, InterleavingBackend)
-        self.backend = backend
+        assert all(hasattr(backend, name) for name in ("armed", "published", "subscriptions")), type(backend)
+        self.backend = cast("Interleaving", backend)
         self.loop = asyncio.new_event_loop()
         self.pages: list[Page] = []
         # Every topic whose transaction committed, in order: what the backend must have received.
@@ -215,6 +248,11 @@ class StreamMachine(RuleBasedStateMachine):
         for page in self.connected():
             assert page.stream is not None
             self.run(page.stream.close())
+        # What still runs on the loop, a bus listener among them, ends before the loop closes.
+        if tasks := asyncio.all_tasks(self.loop):
+            for task in tasks:
+                task.cancel()
+            self.run(asyncio.wait(tasks))
         self.loop.run_until_complete(self.loop.shutdown_asyncgens())
         self.loop.close()
         self.live.disable()
@@ -265,13 +303,18 @@ class StreamMachine(RuleBasedStateMachine):
     def owe(self, topic: str) -> None:
         # A dropped page is owed it too: its reconnect catches up.
         for page in self.pages:
-            page.owed |= page.subscribed(topic)
+            page.owe(page.subscribed(topic))
 
     def restart(self) -> None:
-        restart_listener(self.backend)
+        self.restart_backend()
         for page in self.pages:
             if page.stream is not None or page is self.connecting:
-                page.owed |= page.subscribed()
+                page.owe(page.subscribed())
+
+    def restart_backend(self) -> None:
+        """`MemoryBackend` has no listener: every open subscription gets the `REFRESH_ALL` a reconnect sends."""
+        assert isinstance(self.backend, InterleavingBackend)
+        restart_listener(self.backend)
 
     def publish_elsewhere(self, topic: str) -> None:
         """Another request's committed publish, landing inside a connect.
@@ -340,11 +383,15 @@ class StreamMachine(RuleBasedStateMachine):
     @precondition(lambda self: bool(self.connected()))
     @rule(data=st.data())
     def drop_connection(self, data: st.DataObject) -> None:
-        page = self.draw_page(data, self.connected())
-        assert page.stream is not None
-        page.last_id = page.stream.last_id
-        self.run(page.stream.close())
+        self.run(self.drop(self.draw_page(data, self.connected())))
+
+    async def drop(self, page: Page) -> None:
+        """Its stream ends, as when the network goes; nothing if it has none by then."""
+        if (old := page.stream) is None:
+            return
+        page.last_id = old.last_id
         page.stream = None
+        await old.close()
 
     @precondition(lambda self: bool(self.dropped()))
     @rule(data=st.data(), offline=st.sampled_from((0, *PAUSES)), retry_ms=st.integers(*stream.RETRY_MS))
@@ -361,7 +408,7 @@ class StreamMachine(RuleBasedStateMachine):
     @precondition(lambda self: bool(self.connected()))
     @rule()
     def restart_listener(self) -> None:
-        """`MemoryBackend` has no listener: every open subscription gets the `REFRESH_ALL` a reconnect sends."""
+        """The listener loses its connection and reconnects (`restart_backend`)."""
         self.restart()
 
     @rule(step=st.sampled_from(CONNECT_STEPS), topic=st.sampled_from((*TOPICS, None)))
@@ -384,13 +431,17 @@ class StreamMachine(RuleBasedStateMachine):
         """Each connected page's owed refs refreshed, then the loop drained and the slate cleared."""
         self.run(self.quiet())
         for page in self.connected():
-            missed = page.owed - page.refreshed()
+            missed = page.missed()
             assert not missed, f"{sorted(missed)} were never refreshed on the page of {page.refs}: {page.frames}"
             page.owed.clear()
             page.frames.clear()
 
+    async def settle(self) -> None:
+        """Return once every publish so far is in the subscriptions' queues: at once with `MemoryBackend`."""
+
     async def quiet(self) -> None:
         """Turn the loop until no subscription holds an item and no frame has arrived for `QUIET_TURNS` turns."""
+        await self.settle()
         calm = 0
         while calm < QUIET_TURNS:
             frames = sum(len(page.frames) for page in self.pages)

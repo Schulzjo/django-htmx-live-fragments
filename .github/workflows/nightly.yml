@@ -1,0 +1,42 @@
+name: nightly
+
+# The state machine against PubSubBackend on Redis, with the `nightly` Hypothesis profile's
+# budget (docs/spec/acceptance.md#randomised-state-testing). A schedule runs only from the
+# default branch, so a pull request that changes this file runs it too.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/nightly.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  state-machine:
+    runs-on: ubuntu-latest
+    # About 6 minutes per server and library on a laptop.
+    timeout-minutes: 90
+    services:
+      redis7:
+        image: redis:7
+        ports: ["16377:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      redis8:
+        image: redis:8
+        ports: ["16378:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+    env:
+      LF_TEST_BUS_URLS: redis7=redis://127.0.0.1:16377/0,redis8=redis://127.0.0.1:16378/0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv sync --locked --no-default-groups --group test
+      # A new seed each run, named in the log, so a failure can be run again with it.
+      - run: >-
+          uv run --no-sync pytest -m bus tests/bus/test_bus_state_machine.py --durations=10
+          --hypothesis-profile=nightly --hypothesis-seed=${{ github.run_id }}
