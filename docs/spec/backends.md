@@ -178,9 +178,9 @@ deployment docs state them as requirements:
 - `backends/pubsub.py` is the only module that imports either client library.
 
 **The subscription connection sets `socket_timeout=None` and turns retries off**
-(`retry=Retry(NoBackoff(), 0)`), whichever library and constructor is in use, because the
-listener must see every drop of it as an error, and sets both after parsing
-`BACKEND_URL`:
+(`retry=Retry(NoBackoff(), 0, supported_errors=())`), whichever library and constructor is
+in use, because the listener must see every drop of it as an error, and sets both after
+parsing `BACKEND_URL`:
 
 - It idles by design, and both libraries can default the timeout to 5 s (`redis-py` 8
   always; `valkey-py` 6.1 and later for the asyncio client always, for the sync client
@@ -190,11 +190,16 @@ listener must see every drop of it as an error, and sets both after parsing
 - `redis-py` built with its constructor (`Redis(host=…)`) retries by default: on a dropped
   subscription connection it reconnects and resubscribes by itself, so no gap is recorded,
   no `refresh-all` is sent, and the publishes made in between are lost.
-- Even with no retries, `redis-py` reconnects a `PubSub` once more before it raises, and
-  a `PubSub` that reconnects, in either library, resubscribes every channel it knows in
-  one `SUBSCRIBE`. So the listener closes the `PubSub` that raised and connects on a new
-  one; otherwise each drop leaves one more subscription connection open, and from about
-  480,000 topics the bus closes it at once, its one `SUBSCRIBE` being over the limit.
+- Even with no retries, `redis-py` reconnects a `PubSub` once more before it raises: the
+  reconnect is the retry's failure handler, which a retry that handles no error never
+  calls. A command that meets the dropped connection (an `UNSUBSCRIBE`, a stream's
+  `SUBSCRIBE`) would otherwise reconnect it alongside the listener's own read, and leave
+  the socket it opened unclosed.
+- A `PubSub` that connects again, in either library, resubscribes every channel it knows in
+  one `SUBSCRIBE`, and a send on a dropped connection connects it again. So the listener
+  closes the `PubSub` that raised and connects on a new one; otherwise each drop leaves one
+  more subscription connection open, and from about 480,000 topics the bus closes it at
+  once, its one `SUBSCRIBE` being over the limit.
 - Both libraries' `from_url` let an option in the URL's query string win over a keyword
   argument, so `?socket_timeout=5` in `BACKEND_URL` would bring the timeout back.
 
