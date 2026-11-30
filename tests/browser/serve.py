@@ -128,10 +128,11 @@ def main() -> None:
         log_level="warning",
         timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
     )
-    if arguments.workers > 1:
-        Supervisor(config, sockets=[listener]).run()
-    else:
-        Server(config).run(sockets=[listener])
+    with listener:
+        if arguments.workers > 1:
+            Supervisor(config, sockets=[listener]).run()
+        else:
+            Server(config).run(sockets=[listener])
 
 
 if __name__ == "__main__":

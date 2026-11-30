@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 import pytest
 import redis
 
-from tests.bus_fixtures import subscription_connections
 from tests.workers import create_note
 from tests.workers import open_stream
 from tests.workers import rename
@@ -37,6 +36,11 @@ def test_a_publish_through_one_worker_reaches_a_stream_on_the_other(workers: tup
 
     assert frame.event == "refresh"
     assert json.loads(frame.data or "") == [ref]
+
+
+def subscription_connections(client: redis.Redis, library: str) -> int:
+    """The bus's subscription connections opened with `library`, as each names itself."""
+    return sum(entry.get("lib-name") == f"{library}-py" for entry in client.client_list(_type="pubsub"))
 
 
 @pytest.mark.timeout(60)

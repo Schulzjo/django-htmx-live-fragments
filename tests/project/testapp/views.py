@@ -22,13 +22,14 @@ def harness(request: HttpRequest) -> HttpResponse:
 
 
 def harness_process(request: HttpRequest) -> JsonResponse:
-    """The process that answered, its backend's class and its `LIVENESS_INTERVAL`: which process
-    of one origin served a request, and what it was started with."""
+    """The process that answered, its backend's class and URL, and its `LIVENESS_INTERVAL`:
+    which process of one origin served a request, and what it was started with."""
     backend = type(get_backend())
     return JsonResponse(
         {
             "pid": os.getpid(),
             "backend": f"{backend.__module__}.{backend.__qualname__}",
+            "backend_url": conf.live_settings().BACKEND_URL,
             "liveness_interval": conf.LIVENESS_INTERVAL,
         }
     )

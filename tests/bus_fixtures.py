@@ -204,11 +204,6 @@ def browser_proxy(toxiproxy: toxiproxy_api.Toxiproxy) -> Iterator[Callable[[str]
         yield make
 
 
-def subscription_connections(client: redis.Redis, library: str) -> int:
-    """The bus's subscription connections opened with `library`, as each names itself."""
-    return sum(entry.get("lib-name") == f"{library}-py" for entry in client.client_list(_type="pubsub"))
-
-
 RESTART_SECONDS = 30
 
 
