@@ -2,9 +2,11 @@
 
 import uuid
 from functools import cached_property
+from http import HTTPStatus
 from typing import Any
 
 from django_live_fragments import LiveFragment
+from tests.project.testapp import probes
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
 from tests.project.testapp.models import rooms_for
@@ -69,3 +71,45 @@ class RoomByUuidFragment(RoomBase):
     @cached_property
     def room(self) -> Room | None:
         return rooms_for(self.request.user).filter(uuid=self.key).first()  # type: ignore[misc]
+
+
+class ProbeError(Exception):
+    """A probe's planned 500: the refresh view lets it propagate, unmarked."""
+
+
+def probe_key(key: str) -> str:
+    # A planned 404 makes the key malformed for that request, so the refresh view answers it.
+    if probes.planned_status(key) == HTTPStatus.NOT_FOUND:
+        msg = f"probe {key} is planned to be missing"
+        raise ValueError(msg)
+    return key
+
+
+class ProbeFragment(LiveFragment):
+    """A fragment whose refresh view answers what a browser test planned (`probes.py`)."""
+
+    name = "testapp.probe"
+    template = "testapp/_probe.html"
+    key_type = probe_key
+
+    def allowed(self) -> bool:
+        return probes.planned_status(self.key) != HTTPStatus.FORBIDDEN
+
+    def context(self) -> dict[str, Any]:
+        if probes.planned_status(self.key) == HTTPStatus.INTERNAL_SERVER_ERROR:
+            msg = f"probe {self.key} is planned to fail"
+            raise ProbeError(msg)
+        plan = probes.plan(self.key)  # type: ignore[arg-type]
+        return {"n": probes.requests(self.key), "children": plan.children, "button": plan.button}  # type: ignore[arg-type]
+
+
+class ProbeRow(ProbeFragment):
+    name = "testapp.probe_row"
+    template = "testapp/_probe_row.html"
+    tag = "tr"
+
+
+class ProbeItem(ProbeFragment):
+    name = "testapp.probe_item"
+    template = "testapp/_probe_item.html"
+    tag = "li"

@@ -5,6 +5,7 @@ from django.urls import include
 from django.urls import path
 from django.urls import re_path
 
+from tests.project.testapp import probes
 from tests.project.testapp import views
 
 urlpatterns: list[URLPattern | URLResolver] = [
@@ -13,6 +14,9 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("harness/process/", views.harness_process),
     path("listener/stop/", views.stop_listener),
     path("notes/", views.create_note),
+    path("probes/", probes.page),
+    path("probes/post/", probes.post),
+    path("probes/<str:key>/", probes.set_plan),
     path("notes/<int:pk>/rename/", views.rename_note),
     path("rooms/<int:pk>/", views.room_page),
     path("rooms/<int:pk>/unscoped/", views.room_page_unscoped),

@@ -6,7 +6,7 @@
     <script src="{% static htmx_script %}" defer></script>
     {% block head %}{% endblock %}
   </head>
-  <body>
+  <body{% block body_attributes %}{% endblock %}>
     {% block body %}{% endblock %}
   </body>
 </html>
