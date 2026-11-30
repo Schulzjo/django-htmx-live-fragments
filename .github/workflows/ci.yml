@@ -105,7 +105,36 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
 
+  # Whether the change can reach the bus tier (tests/bus_scope.py): the `bus` job skips a
+  # change that can't, such as docs, .claude/, the client's JavaScript or browser tests.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      bus: ${{ steps.scope.outputs.bus }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        # A pull request's checkout is its merge commit, whose first parent is the base. A
+        # push compares with the commit before it; with none (a new branch), or a diff that
+        # fails, no path is read, and the tier runs.
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD) || changed=""
+          else
+            changed=$(git diff --name-only "$BEFORE" HEAD 2>/dev/null) || changed=""
+          fi
+          printf '%s\n' "$changed"
+          echo "bus=$(printf '%s\n' "$changed" | python3 tests/bus_scope.py)" >> "$GITHUB_OUTPUT"
+
   bus:
+    needs: changes
+    if: needs.changes.outputs.bus == 'true'
     runs-on: ubuntu-latest
     # The fault-injected tests restart workers and bus servers, and stall a worker's bus
     # connection for 60 s, once per server and library.

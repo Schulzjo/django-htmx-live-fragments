@@ -55,12 +55,13 @@ these differences:
   and one line per decision taken without the maintainer, the plan's own questions
   included: "<the question>? Taken: <answer>." The maintainer reads it at the phase's end.
 - **CI must finish.** Wait until every check has a result. A failing check is fixed on the
-  branch, section 5 rerun and pushed; still failing after two such pushes, the run is
+  branch as section 7 says, and pushed; still failing after two such pushes, the run is
   `blocked`. Checks that don't start, a billing or runner notice, or every check failing
   within seconds: `blocked` at once, with what GitHub says.
 - **The merge gate:** all of these, checked by commands, not judged.
   1. Every check of `gh pr checks <n>` passes, on the commit pushed last
-     (`gh pr view <n> --json headRefOid` equals `git rev-parse HEAD`).
+     (`gh pr view <n> --json headRefOid` equals `git rev-parse HEAD`). Only `bus` may
+     say `skipping`, and only while section 5's `tests/bus_scope.py` says `false`.
   2. `gh pr view <n> --json mergeable,mergeStateStatus` says `MERGEABLE` and `CLEAN`.
   3. No *wrong* finding is left unfixed. A *hollow* or *missing* one in *Notes* is fine.
   4. No hard stop is unanswered, and section 5's spec report shows this PR's sections and
@@ -199,10 +200,13 @@ In this order, all of them, and fix until they pass:
 1. `uv run ruff check . --fix`, `uv run ruff check .`, `uv run ruff format .`,
    `uv run mypy`.
 2. `uv run pytest`, the whole server tier. Then `-m bus` (with `docker compose up -d
-   --wait` and `LF_TEST_BUS_URLS` as AGENTS.md shows) and `-m browser` if the PR touches
-   those tiers, and in the browser whenever non-negotiable 5 asks for it. The whole bus
-   tier takes about 15 minutes: until the review's last fix, run only the bus files the
-   change touches, and the whole tier once, after that fix, before the push.
+   --wait` and `LF_TEST_BUS_URLS` as AGENTS.md shows) whenever CI's `bus` job would run:
+   `{ git diff --name-only initial-implementation; git ls-files --others
+   --exclude-standard; } | python3 tests/bus_scope.py` says `true`. A change to the test
+   project counts, since the bus tier's workers serve it. `-m browser` if the PR touches
+   that tier, and whenever non-negotiable 5 asks for it. The whole bus tier takes about
+   25 minutes: until the review's last fix, run only the bus files the change touches,
+   and the whole tier once, after that fix, before the push.
 3. `uv run pytest --spec-report`: each of this PR's sections shows its marked tests and
    each of its required tests says `written`. If not, the PR isn't done.
 4. If the PR's block names a mutmut run: add the modules it names to `only_mutate` in
@@ -264,7 +268,10 @@ branch has none either. Open it against
 `initial-implementation` with the description's title and the rest as its body (`gh pr
 create --base initial-implementation --title … --body-file …`), and wait until every check
 has a result (`gh pr checks --watch`). A failing check is fixed on the branch, section 5
-rerun, and pushed; if it still fails, say so in the report. CI that didn't run (checks
+rerun, and pushed; if it still fails, say so in the report. A fix that adds or changes a
+test is a test written to turn CI green, so before its push a new `reviewer` subagent
+reviews that fix's diff as section 6's second pass does, and its findings are handled
+the same way. CI that didn't run (checks
 that never start, a billing or runner notice) is the report's first line.
 
 Then report in chat, briefly:
