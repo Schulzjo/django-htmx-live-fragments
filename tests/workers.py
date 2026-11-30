@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -39,27 +40,34 @@ FRAME_SECONDS = 5
 # Django warns for every static file it streams under ASGI, which is how this project
 # serves them; nothing else is let through.
 WARNINGS = ("-W", "error", "-W", "ignore:StreamingHttpResponse must consume synchronous iterators:Warning")
+# The address every worker binds. Toxiproxy's container reaches a worker as
+# `host.docker.internal` (tests/toxiproxy.py): on the host's loopback under Docker Desktop,
+# on an interface only under Linux's Docker, where CI sets `0.0.0.0`.
+HOST = os.environ.get("LF_TEST_WORKER_HOST", "127.0.0.1")
 
 
 class Worker:
     """One uvicorn process serving the test project; `url` is its base URL, without a trailing slash.
 
-    With no `backend`, it serves `MemoryBackend` on `:memory:`, as `live_url` does. Each line
-    of its stderr is kept in `logged` and written to this process's, so pytest shows what it
-    logged with the test that failed.
+    With no `backend`, it serves `MemoryBackend` on `:memory:`, as `live_url` does. With
+    `processes`, that many processes serve its one port, as `uvicorn --workers` does. Each
+    line of its stderr is kept in `logged` and written to this process's, so pytest shows
+    what it logged with the test that failed.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         name: str,
+        *,
         backend: str | None = None,
         backend_url: str | None = None,
         database: Path | None = None,
         proxy: Proxy | None = None,
+        processes: int = 1,
     ) -> None:
         self.name = name
         self.proxy = proxy
-        self.arguments: list[str] = []
+        self.arguments: list[str] = ["--host", HOST, "--workers", str(processes)]
         if backend is not None:
             self.arguments += ["--backend", backend]
         if backend_url is not None:
@@ -102,7 +110,8 @@ class Worker:
     def stop(self) -> int | None:
         """Stops the process as a deployment does, with SIGTERM, and kills it if it outlasts that.
 
-        Returns its exit status, `-SIGTERM` when the signal ended it; `None` if it wasn't running.
+        Returns its exit status: `-SIGTERM` when the signal ended it, `0` with `processes`
+        once they have stopped, `-SIGKILL` once killed; `None` if it wasn't running.
         """
         process, self.process = self.process, None
         if process is None:
@@ -128,11 +137,18 @@ class Worker:
 
     def post(self, path: str, data: dict[str, str]) -> tuple[int, str]:
         """A form `POST` to this worker: its status and body, whatever the status."""
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        return self._request("POST", path, urlencode(data), headers)
+
+    def get(self, path: str) -> tuple[int, str]:
+        """A `GET` from this worker, on a connection of its own: its status and body, whatever the status."""
+        return self._request("GET", path, None, {})
+
+    def _request(self, method: str, path: str, body: str | None, headers: dict[str, str]) -> tuple[int, str]:
         parts = urlsplit(self.url)
         connection = http.client.HTTPConnection(parts.hostname or "", parts.port, timeout=REQUEST_SECONDS)
         try:
-            headers = {"Content-Type": "application/x-www-form-urlencoded"}
-            connection.request("POST", path, body=urlencode(data), headers=headers)
+            connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
             return response.status, response.read().decode()
         finally:

@@ -63,8 +63,29 @@ jobs:
         # The oldest supported htmx and the newest 2.x (docs/spec/acceptance.md#compatibility);
         # tests/htmx.py names their files, and tests/test_compatibility.py checks this list.
         htmx: ["2.0.4", "2.0.11"]
+    # The fault-injected browser tests run against Redis and Valkey, with Toxiproxy between
+    # the workers and the bus and between the browser and a worker
+    # (docs/spec/acceptance.md#fault-injection); tests/browser/conftest.py names the servers.
+    services:
+      redis8:
+        image: redis:8
+        ports: ["16378:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      valkey8:
+        image: valkey/valkey:8
+        ports: ["16388:6379"]
+        options: --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      # Reaches a worker on the runner as host.docker.internal, which only an address other
+      # than the loopback serves: LF_TEST_WORKER_HOST below.
+      toxiproxy:
+        image: ghcr.io/shopify/toxiproxy:2.12.0
+        ports: ["18474:8474", "16400-16409:16400-16409"]
+        options: --add-host=host.docker.internal:host-gateway
     env:
       LF_TEST_HTMX: ${{ matrix.htmx }}
+      LF_TEST_BUS_URLS: redis8=redis://127.0.0.1:16378/0,valkey8=redis://127.0.0.1:16388/0
+      LF_TEST_TOXIPROXY: http://127.0.0.1:18474
+      LF_TEST_WORKER_HOST: 0.0.0.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -73,6 +94,8 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --no-default-groups --group test --group browser
       - run: uv run --no-sync playwright install --with-deps ${{ matrix.browser }}
+      - name: Wait for Toxiproxy
+        run: curl --silent --fail --retry 30 --retry-delay 1 --retry-all-errors "$LF_TEST_TOXIPROXY/version"
       # Selecting no test exits non-zero, so a job that lost its browser tests can't pass.
       - run: uv run --no-sync pytest -m browser --durations=10 --browser ${{ matrix.browser }} --tracing retain-on-failure
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

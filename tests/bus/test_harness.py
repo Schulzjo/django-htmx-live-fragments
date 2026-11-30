@@ -6,8 +6,8 @@ from importlib import import_module
 import pytest
 
 from tests.bus.conftest import EXPECTED_IN_CI
-from tests.bus.conftest import IN_CI
-from tests.bus.conftest import SERVERS
+from tests.bus_fixtures import IN_CI
+from tests.bus_fixtures import SERVERS
 
 SECONDS = 5
 

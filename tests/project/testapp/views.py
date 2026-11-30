@@ -1,12 +1,15 @@
 import asyncio
+import os
 from http import HTTPStatus
 
 from django.http import HttpRequest
 from django.http import HttpResponse
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.shortcuts import render
 from django.views.decorators.http import require_POST
 
+from django_live_fragments import conf
 from django_live_fragments.backends import get_backend
 from tests.project.testapp import services
 from tests.project.testapp.models import Note
@@ -16,6 +19,19 @@ from tests.project.testapp.models import rooms_for
 
 def harness(request: HttpRequest) -> HttpResponse:
     return render(request, "testapp/harness.html")
+
+
+def harness_process(request: HttpRequest) -> JsonResponse:
+    """The process that answered, its backend's class and its `LIVENESS_INTERVAL`: which process
+    of one origin served a request, and what it was started with."""
+    backend = type(get_backend())
+    return JsonResponse(
+        {
+            "pid": os.getpid(),
+            "backend": f"{backend.__module__}.{backend.__qualname__}",
+            "liveness_interval": conf.LIVENESS_INTERVAL,
+        }
+    )
 
 
 def room_page(request: HttpRequest, pk: int) -> HttpResponse:

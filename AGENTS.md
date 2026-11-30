@@ -22,6 +22,8 @@ docker compose up -d --wait              # Redis 7, Redis 8, Valkey 8 and Toxipr
 export LF_TEST_BUS_URLS=redis7=redis://127.0.0.1:16377/0,redis8=redis://127.0.0.1:16378/0,valkey8=redis://127.0.0.1:16388/0
 export LF_TEST_TOXIPROXY=http://127.0.0.1:18474
 uv run pytest -m bus                     # the bus tests; skipped while the variable is unset
+uv run pytest -m browser                 # with these variables, also the fault-injected browser tests
+export LF_TEST_WORKER_HOST=0.0.0.0       # for those, under Linux's Docker: it reaches a worker only on an interface
 uv run ruff check . --fix                # lint, with fixes
 uv run ruff format .                     # format (also formats Python blocks in Markdown)
 uv run mypy                              # type-check src/ and tests/, strict
