@@ -62,7 +62,11 @@ these differences:
   1. Every check of `gh pr checks <n>` passes, on the commit pushed last
      (`gh pr view <n> --json headRefOid` equals `git rev-parse HEAD`). Only `bus` may
      say `skipping`, and only while section 5's `tests/bus_scope.py` says `false`.
-  2. `gh pr view <n> --json mergeable,mergeStateStatus` says `MERGEABLE` and `CLEAN`.
+  2. `gh pr view <n> --json mergeable,mergeStateStatus` says `MERGEABLE` and `CLEAN`, and
+     the branch is up to date: after `git fetch`, `git merge-base --is-ancestor
+     origin/initial-implementation HEAD` succeeds. CI doesn't run again on the merge, so
+     the PR's run must have tested the tree the squash commit gets. If it isn't, `gh pr
+     update-branch <n>`, `git pull`, and wait for CI again (not a fix push).
   3. No *wrong* finding is left unfixed. A *hollow* or *missing* one in *Notes* is fine.
   4. No hard stop is unanswered, and section 5's spec report shows this PR's sections and
      required tests.

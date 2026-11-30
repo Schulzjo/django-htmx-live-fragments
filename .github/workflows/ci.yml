@@ -2,8 +2,11 @@ name: ci
 
 on:
   push:
-    # initial-implementation: until the first release candidate, 0.1.0 is built there.
-    branches: [main, initial-implementation]
+    # Not initial-implementation, where 0.1.0 is built: a PR merges into it only when it is
+    # up to date with it (the /impl-pr merge gate), so its squash commit is the tree the PR's
+    # run tested, and a second run would bill the same minutes again. Add it back once the
+    # repository is public and its minutes are free.
+    branches: [main]
   pull_request:
 
 concurrency:

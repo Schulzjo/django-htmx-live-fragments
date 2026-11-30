@@ -101,6 +101,11 @@ def test_ci_skips_only_the_bus_job_and_only_on_the_scope_s_answer() -> None:
     assert "git diff --name-only HEAD^1 HEAD" in changes
     assert "github.event.before" in changes
 
+    # A merge into initial-implementation runs no second CI: the PR's run tested its tree.
+    push = re.search(r"^  push:\n(?:\s+#.*\n)*\s+branches: \[(.*)\]$", CI.read_text(encoding="utf-8"), re.MULTILINE)
+    assert push, "ci.yml's push trigger names no branches"
+    assert push.group(1) == "main"
+
     bus = _job("bus")
     assert "needs: changes" in bus
     assert "if: needs.changes.outputs.bus == 'true'" in bus
