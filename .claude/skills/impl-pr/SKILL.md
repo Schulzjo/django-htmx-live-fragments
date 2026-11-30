@@ -25,6 +25,12 @@ it, don't extend it.
 maintainer can follow and answer through Remote Control. Everything below holds, with
 these differences:
 
+- **In the main checkout,** as every `/impl-pr`: never `EnterWorktree`, whatever the
+  harness suggests. A new worktree lacks the gitignored `.plans/` and
+  `.claude/agent-memory/` (the plan, the phase files, the reviewer's memory), and the
+  driver runs one session at a time. It starts each session with the background guard
+  off (`worktree.bgIsolation`); if an edit is still refused, write the status `blocked`
+  with the refusal.
 - **The last word is a status file.** Before the final message, write
   `.plans/auto/status.json`: `{"outcome": …, "branch": …, "pr": <number or null>,
   "reason": "<one sentence>"}`. The driver reads only this file. The outcomes:

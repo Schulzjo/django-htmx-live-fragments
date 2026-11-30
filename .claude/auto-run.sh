@@ -81,11 +81,16 @@ print(int((at - now).total_seconds()) + 120)
 }
 
 # Prints the id of a new background session running $1 as its prompt.
+# A background session otherwise has to move into a worktree under .claude/worktrees/ before
+# its first edit. /impl-pr works in the main checkout: the plans, the phase files and the
+# reviewer's memory are gitignored and missing from a new worktree, and only one session
+# runs at a time.
 start_session() {
   local prompt="$1" label="$2" out id
   shift 2
   out=$(claude --bg --remote-control "$label" -n "$label" --model "$MODEL" \
-        --permission-mode auto "$@" "$prompt" 2>&1) || { log "claude --bg failed: $out"; return 1; }
+        --permission-mode auto --settings '{"worktree": {"bgIsolation": "none"}}' \
+        "$@" "$prompt" 2>&1) || { log "claude --bg failed: $out"; return 1; }
   id=$(LC_ALL=C sed -nE 's/.*backgrounded[^[:alnum:]]*([0-9a-f]+).*/\1/p' <<<"$out" | head -1)
   [ -n "$id" ] || { log "no session id in: $out"; return 1; }
   echo "$id"
