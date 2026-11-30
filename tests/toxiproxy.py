@@ -2,7 +2,9 @@
 
 Toxiproxy runs in `compose.yaml` and in CI's bus job, its API at the URL
 `LF_TEST_TOXIPROXY` names. Every proxy listens inside its container on one of
-`PROXY_PORTS`, which both publish one to one on the API's host.
+`PROXY_PORTS`, which both publish one to one on the API's host. A proxy reaches a bus
+server by its service name, and a worker on the API's host as `HOST`, which compose and CI
+map to that host (`tests/workers.py` says which address a worker binds for it).
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ VARIABLE = "LF_TEST_TOXIPROXY"
 PROXY_PORTS = range(16400, 16410)
 # The proxies the tests make, and remove at the start of a run if a killed one left any.
 PREFIX = "lf-test-"
+HOST = "host.docker.internal"
 SECONDS = 5
 
 

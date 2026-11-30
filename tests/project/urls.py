@@ -10,6 +10,7 @@ from tests.project.testapp import views
 urlpatterns: list[URLPattern | URLResolver] = [
     path("_live/", include("django_live_fragments.urls")),
     path("harness/", views.harness),
+    path("harness/process/", views.harness_process),
     path("listener/stop/", views.stop_listener),
     path("notes/", views.create_note),
     path("notes/<int:pk>/rename/", views.rename_note),
