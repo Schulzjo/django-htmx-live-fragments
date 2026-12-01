@@ -8,3 +8,7 @@ def probe_topic(topic: str) -> str:
 
 def room_topic(pk: int) -> str:
     return f"room:{pk}"
+
+
+def sales_topic(report: str) -> str:
+    return f"sales:{report}"

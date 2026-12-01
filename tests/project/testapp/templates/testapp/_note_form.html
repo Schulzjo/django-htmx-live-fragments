@@ -1,0 +1,6 @@
+<span class="title">{{ note.title }}</span>
+<form>
+  <input id="note-{{ key }}-draft" name="draft" value="{{ note.title }}" hx-preserve>
+  <input id="note-{{ key }}-untouched" name="untouched" value="{{ note.title }}" hx-preserve>
+  <input class="plain" name="plain" value="{{ note.title }}">
+</form>

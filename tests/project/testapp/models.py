@@ -28,3 +28,13 @@ def rooms_for(user: AbstractBaseUser | AnonymousUser) -> QuerySet[Room]:
     if not user.is_authenticated:
         return Room.objects.none()
     return Room.objects.filter(members__pk=user.pk)
+
+
+class Sale(models.Model):
+    """A sale in a report: the data `SalesChart` draws (docs/spec/recipes.md#client-side-widgets)."""
+
+    report = models.CharField(max_length=64, db_index=True)
+    total = models.IntegerField()
+
+    def __str__(self) -> str:
+        return f"{self.report}: {self.total}"
