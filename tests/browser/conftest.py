@@ -8,6 +8,7 @@ test, it skips while `LF_TEST_BUS_URLS` or `LF_TEST_TOXIPROXY` is unset, and fai
 
 from __future__ import annotations
 
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -47,6 +48,9 @@ def live_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     except RuntimeError as error:
         pytest.fail(str(error))
     try:
+        # The backend is made on first use, and its last gap is when (backends.md): a page
+        # rendered before then gets `refresh-all` on connect, and an extra refresh.
+        assert worker.get("/harness/process/")[0] == HTTPStatus.OK
         yield worker.url
     finally:
         worker.stop()

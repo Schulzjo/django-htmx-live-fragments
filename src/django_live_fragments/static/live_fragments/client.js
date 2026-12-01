@@ -39,9 +39,81 @@
     return Number.isFinite(since) ? since : null;
   }
 
-  function refresh(ref) {
-    for (const el of elementsFor(ref)) htmx.trigger(el, "lf:refresh");
+  // A refresh's longest wait, after which it counts as failed and its request is aborted.
+  const REFRESH_TIMEOUT = 30_000;
+
+  // One refresh in flight and one pending per ref, keyed by the ref string, which survives
+  // the swap; the element doesn't. htmx's own queue would drop the trailing refresh.
+  const inFlight = new Set();
+  const dirty = new Set();
+  // The wrapper the client is triggering `lf:refresh` on: dispatch is synchronous.
+  let dispatching = null;
+
+  async function refreshRef(ref) {
+    if (inFlight.has(ref)) {
+      dirty.add(ref);
+      return;
+    }
+    inFlight.add(ref);
+    try {
+      await Promise.all(elementsFor(ref).map(refreshElement));
+    } finally {
+      inFlight.delete(ref);
+      // The swap is synchronous, so this finds the new elements.
+      if (dirty.delete(ref)) refreshRef(ref);
+    }
   }
+
+  // Resolves when the element's own request ends, or after REFRESH_TIMEOUT. The listeners are
+  // on the element: one detached before its response arrives gets `htmx:afterRequest` only
+  // there. The request is known by its `xhr`, since an ancestor gets a second
+  // `htmx:afterRequest` for a request made inside it.
+  function refreshElement(el) {
+    return new Promise((done) => {
+      let xhr = null;
+      const onBefore = (event) => {
+        if (event.detail.elt === el) xhr = event.detail.xhr;
+      };
+      const onAfter = (event) => {
+        if (event.detail.xhr === xhr) finish();
+      };
+      const finish = () => {
+        el.removeEventListener("htmx:beforeRequest", onBefore);
+        el.removeEventListener("htmx:afterRequest", onAfter);
+        clearTimeout(timer);
+        done();
+      };
+      // htmx brings no `htmx:afterRequest` for a request an app cancelled, and can no longer
+      // abort one it forgot when the element settled: the timer ends the wait itself.
+      const timer = setTimeout(() => {
+        finish();
+        if (xhr) xhr.abort();
+      }, REFRESH_TIMEOUT);
+      el.addEventListener("htmx:beforeRequest", onBefore);
+      el.addEventListener("htmx:afterRequest", onAfter);
+      // A swapped-in wrapper has no trigger listener until its swap settles.
+      htmx.process(el);
+      dispatching = el;
+      try {
+        htmx.trigger(el, "lf:refresh");
+      } finally {
+        dispatching = null;
+      }
+    });
+  }
+
+  // By hand: every `lf:refresh` on a wrapper or inside one, but the client's own, is stopped
+  // before htmx sees it and runs as a refresh of the nearest wrapper's ref.
+  document.addEventListener(
+    "lf:refresh",
+    (event) => {
+      const wrapper = event.target instanceof Element ? event.target.closest(WRAPPER) : null;
+      if (wrapper === null || event.target === dispatching) return;
+      event.stopPropagation();
+      refreshRef(refOf(wrapper));
+    },
+    true,
+  );
 
   let stream = null;
 
@@ -59,11 +131,11 @@
     if (!kept.length) return;
     stream = new EventSource(url);
     stream.addEventListener("refresh", (event) => {
-      for (const ref of JSON.parse(event.data)) setTimeout(() => refresh(ref), random(0, 250));
+      for (const ref of JSON.parse(event.data)) setTimeout(() => refreshRef(ref), random(0, 250));
     });
     // Every ref on the page, those the stream doesn't subscribe included, spread over 5 s.
     stream.addEventListener("refresh-all", () => {
-      for (const ref of refsOf(wrappers())) setTimeout(() => refresh(ref), random(0, 5000));
+      for (const ref of refsOf(wrappers())) setTimeout(() => refreshRef(ref), random(0, 5000));
     });
     stream.addEventListener("warning", (event) => {
       const dropped = JSON.parse(event.data).dropped_refs;

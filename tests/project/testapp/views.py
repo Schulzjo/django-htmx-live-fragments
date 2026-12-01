@@ -2,6 +2,8 @@ import asyncio
 import os
 from http import HTTPStatus
 
+from django.contrib.auth import login
+from django.contrib.auth.models import User
 from django.http import HttpRequest
 from django.http import HttpResponse
 from django.http import JsonResponse
@@ -52,6 +54,43 @@ def create_note(request: HttpRequest) -> HttpResponse:
     """A new note with the pk given, answered with it: a test in another process makes its data here."""
     note = Note.objects.create(pk=int(request.POST["pk"]), title=request.POST["title"])
     return HttpResponse(str(note.pk), status=HTTPStatus.CREATED)
+
+
+@require_POST
+def burst_note(request: HttpRequest, pk: int) -> HttpResponse:
+    """`count` renames of the note, each published, spread over `over` ms (`services.burst_note`)."""
+    services.burst_note(get_object_or_404(Note, pk=pk), int(request.POST["count"]), int(request.POST["over"]))
+    return HttpResponse("burst")
+
+
+@require_POST
+def log_in(request: HttpRequest, username: str) -> HttpResponse:
+    """Logs the browser in as `username`, a user made on first use: the test project has no passwords."""
+    user, _ = User.objects.get_or_create(username=username)
+    login(request, user)
+    return HttpResponse("logged in")
+
+
+@require_POST
+def create_room(request: HttpRequest) -> HttpResponse:
+    """A room named `name` whose members are the users `members` names (comma-separated), answered with its pk."""
+    room = Room.objects.create(name=request.POST["name"])
+    room.members.set(User.objects.filter(username__in=request.POST["members"].split(",")))
+    return HttpResponse(str(room.pk), status=HTTPStatus.CREATED)
+
+
+@require_POST
+def rename_room(request: HttpRequest, pk: int) -> HttpResponse:
+    """A member renames one of their rooms, as posting to it would change it; 404 for anyone else."""
+    services.rename_room(get_object_or_404(rooms_for(request.user), pk=pk), request.POST["name"])
+    return HttpResponse("renamed")
+
+
+def live_page(request: HttpRequest) -> HttpResponse:
+    """Notes (`note`) and rooms (`room`) by pk, each repeatable, with the client: a room the
+    user isn't a member of renders nothing, as its fragment's `allowed()` says."""
+    context = {"notes": request.GET.getlist("note"), "rooms": request.GET.getlist("room")}
+    return render(request, "testapp/live_page.html", context)
 
 
 @require_POST

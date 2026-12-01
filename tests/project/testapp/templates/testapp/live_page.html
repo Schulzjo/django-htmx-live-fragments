@@ -1,0 +1,7 @@
+{% extends "testapp/base.html" %}{% load live_fragments %}
+{% block title %}Live{% endblock %}
+{% block head %}{% live_fragments_js %}{% endblock %}
+{% block body %}
+<div id="notes">{% for pk in notes %}<div class="note">{% live_fragment "testapp.note" key=pk %}</div>{% endfor %}</div>
+<div id="rooms">{% for pk in rooms %}<div class="room">{% live_fragment "testapp.room" key=pk %}</div>{% endfor %}</div>
+{% endblock %}

@@ -54,6 +54,8 @@ class Plan:
     link: str | None = None
     # The topic the probe refreshes on, so that probes can share one; None for its key.
     topic: str | None = None
+    # The children directly inside the wrapper, without the `<div class="children">` around them.
+    bare: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -136,8 +138,8 @@ def _numbers(value: str) -> tuple[int, ...]:
 @require_POST
 def set_plan(request: HttpRequest, key: str) -> HttpResponse:
     """The probe `key`'s plan, from the form fields `statuses`, `delays` (comma-separated),
-    `children` (comma-separated keys), `button`, `target`, `link` and `topic`; a field left out
-    keeps its default."""
+    `children` (comma-separated keys), `button`, `target`, `link`, `topic` and `bare` (any
+    value); a field left out keeps its default."""
     data = request.POST
     new = Plan(
         statuses=_numbers(data["statuses"]) if "statuses" in data else Plan.statuses,
@@ -147,6 +149,7 @@ def set_plan(request: HttpRequest, key: str) -> HttpResponse:
         target=data.get("target"),
         link=data.get("link"),
         topic=data.get("topic"),
+        bare="bare" in data,
     )
     with _lock:
         _plans[key] = new
