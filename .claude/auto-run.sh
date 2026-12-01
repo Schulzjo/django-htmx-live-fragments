@@ -98,28 +98,40 @@ start_session() {
 
 # An earlier run keeps a blocked or overdue PR's session open for the maintainer, as a
 # background session with `state` `blocked` (or `done`) and no `status`. This run holds the
-# lock, so that run is over: stop each such session, which `claude --resume` brings back.
-# One in any other state may still be working, and holds the checkout.
-stop_leftovers() {
+# lock, so that run is over and the session isn't working: remove it, which `claude --resume`
+# brings back. `stop` and `rm` both need the background service. When none runs, the
+# session is only a file in ~/.claude/jobs/ that `claude agents` still lists, and the run
+# goes on beside it. A session in any other state may still be working, and holds the
+# checkout.
+LEFTOVER='def leftover: .kind == "background" and ((.name // "") | startswith("auto PR "))
+                           and (.state == "blocked" or .state == "done");'
+
+listed() { [ -n "$(agent "$1" id)" ]; }
+gone_within() { for _ in $(seq "$2"); do listed "$1" || return 0; sleep 1; done; ! listed "$1"; }
+
+remove_leftovers() {
   local id sid name
   while IFS=$'\t' read -r id sid name; do
     [ -n "$id" ] || continue
     claude stop "$id" >/dev/null 2>&1 || true
-    for _ in $(seq 30); do [ -z "$(agent "$id" id)" ] && break; sleep 2; done
-    log "stopped '$name', left open by an earlier run (claude --resume $sid brings it back)"
+    gone_within "$id" 10 || { claude rm "$id" >/dev/null 2>&1 || true; gone_within "$id" 10; } || {
+      log "'$name', left by an earlier run, is still listed: no background service runs it, so it can't work. Going on beside it (claude rm $id removes it once the service runs)"
+      continue
+    }
+    log "removed '$name', left open by an earlier run (claude --resume $sid brings it back)"
   done < <(claude agents --json 2>/dev/null | jq -r --arg cwd "$ROOT" \
-    '.[] | select(.cwd == $cwd and .kind == "background" and ((.name // "") | startswith("auto PR "))
-                  and (.state == "blocked" or .state == "done")) | [.id, .sessionId, .name] | @tsv')
+    "$LEFTOVER"' .[] | select(.cwd == $cwd and leftover) | [.id, .sessionId, .name] | @tsv')
 }
 
 preflight() {
   [ -z "$(git status --porcelain)" ] || { log "the main checkout has changes: $(git status --short | head -3 | tr '\n' ' ')"; return 1; }
-  stop_leftovers
+  remove_leftovers
   # `claude agents` also lists every interactive session ever left open, as `idle` with no
   # `state`: only one that isn't idle (working, or waiting for an answer) holds the checkout.
   local busy
   busy=$(claude agents --json 2>/dev/null | jq -r --arg cwd "$ROOT" \
-         '[.[] | select(.cwd == $cwd and .status != "idle")] | map("\(.name) (\(.state // .status // "?")\(if .id then ", claude stop \(.id)" else "" end))") | join(", ")')
+         "$LEFTOVER"' [.[] | select(.cwd == $cwd and .status != "idle" and (leftover | not))]
+           | map("\(.name) (\(.state // .status // "?")\(if .id then ", claude stop \(.id)" else "" end))") | join(", ")')
   [ -z "$busy" ] || { log "another session holds $ROOT: $busy. Wait for it, or stop it"; return 1; }
   docker compose up -d --wait >/dev/null 2>&1 || { log "docker compose up failed: is Docker running?"; return 1; }
 }
