@@ -281,7 +281,8 @@ def test_a_retry_due_while_a_refresh_is_in_flight_waits_for_it(probes: Probes) -
 @pytest.mark.spec(RESULTS)
 @ONE_ANSWER_PER_URL
 def test_a_ref_twice_is_retried_until_every_wrapper_succeeded(probes: Probes) -> None:
-    # The first wrapper's request is answered 500 at once, the second's 200 a second later.
+    # The request that reaches the server first is answered 500 at once, the other 200 a second
+    # later. The two wrappers send theirs together, so either can be first.
     key = probes.new(statuses=[HTTPStatus.INTERNAL_SERVER_ERROR, HTTPStatus.OK], delays=[0, 1000, 0])
     probes.page.clock.install()
     open_page(probes, f=[key, key])
@@ -292,14 +293,15 @@ def test_a_ref_twice_is_retried_until_every_wrapper_succeeded(probes: Probes) ->
     probes.page.clock.run_for(FIRST_RETRY_MS["high"] + 1000)
     found = until_ended(probes.page, key, 4)
 
-    assert after == [True, False]
+    assert sorted(after) == [False, True]
     assert (ends(found), stale_marks(probes.page, key)) == (["load"] * 4, [False, False])
 
 
 @pytest.mark.spec(RESULTS)
 @ONE_ANSWER_PER_URL
 def test_a_ref_twice_is_retried_when_one_wrapper_failed_and_the_other_is_gone(probes: Probes) -> None:
-    # The first wrapper's request is answered 500 at once, the second's 404 a second later.
+    # The request that reaches the server first is answered 500 at once, the other 404 a second
+    # later, whichever wrapper sent it.
     key = probes.new(statuses=[HTTPStatus.INTERNAL_SERVER_ERROR, HTTPStatus.NOT_FOUND], delays=[0, 1000, 0])
     probes.page.clock.install()
     open_page(probes, f=[key, key])
