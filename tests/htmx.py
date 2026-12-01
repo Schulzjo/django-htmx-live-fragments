@@ -17,6 +17,12 @@ VERSIONS = {
 }
 NEWEST = "2.0.11"
 
+# `dist/response-targets.js` from
+# `https://registry.npmjs.org/htmx-ext-response-targets/-/htmx-ext-response-targets-2.0.4.tgz`,
+# byte for byte, and its sha256: the extension recipes.md#htmx-inside-a-fragment names.
+RESPONSE_TARGETS = "testapp/response-targets-2.0.4.js"
+RESPONSE_TARGETS_SHA256 = "811d992edad4523f12f999688668b79cb2900e57a43c41eb0c26ae7f6669c418"
+
 
 def requested() -> str:
     """The version `LF_TEST_HTMX` names, the newest when it is unset."""
