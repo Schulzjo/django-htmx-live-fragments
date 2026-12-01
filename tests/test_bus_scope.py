@@ -1,4 +1,4 @@
-"""CI's `bus` job skips only a change that can't reach the bus tier (tests/bus_scope.py)."""
+"""CI's `bus` job runs as much of the bus tier as the change needs (tests/bus_scope.py)."""
 
 import re
 import subprocess
@@ -32,18 +32,45 @@ def _job(name: str) -> str:
         [".github/workflows/nightly.yml"],
     ],
 )
-def test_a_change_the_bus_tier_never_loads_skips_it(paths: list[str]) -> None:
-    assert not bus_scope.needs_bus(paths)
+def test_a_change_the_bus_tier_never_loads_needs_none_of_it(paths: list[str]) -> None:
+    assert bus_scope.tier(paths) == "none"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # The test project, which only the workers serve.
+        "tests/project/testapp/probes.py",
+        "tests/project/testapp/views.py",
+        "tests/project/urls.py",
+        "tests/project/testapp/templates/testapp/_probe.html",
+        # Named by a dotted string only: the module the workers run.
+        "tests/browser/serve.py",
+        # Imported by the settings module, whose values every bus test runs under, not by a test.
+        "tests/htmx.py",
+    ],
+)
+def test_a_path_only_the_workers_load_needs_the_worker_tests(path: str) -> None:
+    assert bus_scope.tier([".claude/auto-run.sh", "docs/spec/client.md", path]) == "workers"
 
 
 @pytest.mark.parametrize(
     "path",
     [
         "src/django_live_fragments/backends/pubsub.py",
+        "src/django_live_fragments/templatetags/live_fragments.py",
         "src/django_live_fragments/templates/django_live_fragments/wrapper.html",
         "tests/bus/test_bus_faults.py",
-        "tests/project/testapp/templates/testapp/_probe.html",
-        "tests/project/testapp/probes.py",
+        # Imported by tests/bus/, directly or through another module.
+        "tests/sse.py",
+        "tests/workers.py",
+        "tests/test_state_machine.py",
+        "tests/project/testapp/topics.py",
+        "tests/project/testapp/models.py",
+        # The settings module every bus test runs under (pyproject.toml's --ds).
+        "tests/project/settings.py",
+        # Loaded by the root conftest.py as a plugin.
+        "tests/conformance.py",
         ".github/workflows/ci.yml",
         "pyproject.toml",
         "uv.lock",
@@ -51,49 +78,41 @@ def test_a_change_the_bus_tier_never_loads_skips_it(paths: list[str]) -> None:
         "a/path/added/later.py",
     ],
 )
-def test_any_other_path_needs_it(path: str) -> None:
-    assert bus_scope.needs_bus([".claude/auto-run.sh", path])
+def test_any_other_path_needs_the_whole_tier(path: str) -> None:
+    assert bus_scope.tier(["tests/project/urls.py", path]) == "full"
+
+
+def test_no_path_needs_the_whole_tier() -> None:
+    # A diff CI couldn't read: run the tier rather than skip it.
+    assert bus_scope.tier([]) == "full"
+
+
+def test_the_worker_tests_serve_the_test_project_from_workers() -> None:
+    for path in bus_scope.WORKER_TESTS:
+        text = (ROOT / path).read_text(encoding="utf-8")
+        assert "tests.workers" in text or "tests.bus_fixtures" in text, path
+    faults = (ROOT / "tests/bus/test_bus_faults.py").read_text(encoding="utf-8")
+    assert '"DJANGO_SETTINGS_MODULE": "tests.project.settings"' in faults
 
 
 @pytest.mark.parametrize(
-    "path",
-    [
-        # Imported by tests/bus/, directly or through another module.
-        "tests/sse.py",
-        "tests/workers.py",
-        "tests/test_state_machine.py",
-        # Named by a dotted string: DJANGO_SETTINGS_MODULE, and the module the workers serve.
-        "tests/project/settings.py",
-        "tests/browser/serve.py",
-        # Loaded by the root conftest.py as a plugin.
-        "tests/conformance.py",
-    ],
+    ("args", "out"), [([], "workers\n"), (["--tests", "workers"], None), (["--tests", "full"], "\n")]
 )
-def test_a_module_the_bus_tier_loads_needs_it_wherever_it_lives(path: str) -> None:
-    assert path in bus_scope.bus_modules()
-    assert bus_scope.needs_bus([path])
-
-
-def test_no_path_needs_it() -> None:
-    # A diff CI couldn't read: run the tier rather than skip it.
-    assert bus_scope.needs_bus([])
-
-
-def test_it_runs_on_the_standard_library_alone() -> None:
+def test_it_runs_on_the_standard_library_alone(args: list[str], out: str | None) -> None:
     # CI's `changes` job runs it with the runner's Python, before any `uv sync`.
-    result = subprocess.run(
-        [sys.executable, "-I", "-S", "tests/bus_scope.py"],
-        input="docs/spec/client.md\ntests/sse.py\n",
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", "-S", "tests/bus_scope.py", *args],
+        input="docs/spec/client.md\ntests/project/urls.py\n",
         capture_output=True,
         text=True,
         cwd=ROOT,
         check=True,
     )
 
-    assert result.stdout == "true\n"
+    assert result.stdout == (out if out is not None else " ".join(bus_scope.WORKER_TESTS) + "\n")
 
 
-def test_ci_skips_only_the_bus_job_and_only_on_the_scope_s_answer() -> None:
+def test_ci_runs_the_bus_job_for_the_scope_s_tier_only() -> None:
     changes = _job("changes")
     assert "fetch-depth: 0" in changes
     assert "python3 tests/bus_scope.py" in changes
@@ -108,6 +127,23 @@ def test_ci_skips_only_the_bus_job_and_only_on_the_scope_s_answer() -> None:
 
     bus = _job("bus")
     assert "needs: changes" in bus
-    assert "if: needs.changes.outputs.bus == 'true'" in bus
-    for other in ("lint", "test", "browser", "package"):
-        assert "needs.changes" not in _job(other)
+    assert "if: needs.changes.outputs.bus != 'none'" in bus
+    assert 'pytest -m bus --durations=10 $(python3 tests/bus_scope.py --tests "$TIER")' in bus
+    assert "TIER: ${{ needs.changes.outputs.bus }}" in bus
+    assert "python3 tests/bus_scope.py --code" in changes
+    for job in ("test", "browser", "package"):
+        assert "if: needs.changes.outputs.code == 'true'" in _job(job), job
+    assert "needs.changes" not in _job("lint")
+
+
+def test_a_change_to_claude_alone_runs_no_test_job() -> None:
+    assert not bus_scope.needs_tests([".claude/skills/impl-pr/SKILL.md", ".claude/auto-run.sh"])
+
+
+@pytest.mark.parametrize(
+    "path", ["AGENTS.md", "docs/decisions/2026-11-07-x.md", ".github/workflows/ci.yml", "tests/bus_scope.py"]
+)
+def test_anything_beside_claude_runs_them(path: str) -> None:
+    # Tests read the spec and the decisions, and test CI and this module.
+    assert bus_scope.needs_tests([".claude/auto-run.sh", path])
+    assert bus_scope.needs_tests([])

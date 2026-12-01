@@ -32,6 +32,9 @@ jobs:
 
   test:
     name: test (py${{ matrix.python }}, django ${{ matrix.django }})
+    # No test reads .claude/: a change to nothing else needs only lint (tests/bus_scope.py).
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # No Django release declares Python 3.15 support yet. Make it blocking, and add the
@@ -57,6 +60,9 @@ jobs:
 
   browser:
     name: browser (${{ matrix.browser }}, htmx ${{ matrix.htmx }})
+    # No test reads .claude/: a change to nothing else needs only lint (tests/bus_scope.py).
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -108,13 +114,15 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
 
-  # Whether the change can reach the bus tier (tests/bus_scope.py): the `bus` job skips a
-  # change that can't, such as docs, .claude/, the client's JavaScript or browser tests.
+  # How much of the bus tier the change needs (tests/bus_scope.py): `full`, `workers` (the
+  # tests that serve the test project from real workers) or `none`, for docs, .claude/,
+  # the client's JavaScript or browser tests.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       bus: ${{ steps.scope.outputs.bus }}
+      code: ${{ steps.scope.outputs.code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,7 +133,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
         # A pull request's checkout is its merge commit, whose first parent is the base. A
         # push compares with the commit before it; with none (a new branch), or a diff that
-        # fails, no path is read, and the tier runs.
+        # fails, no path is read, and the whole tier runs.
         run: |
           if [ "$EVENT" = pull_request ]; then
             changed=$(git diff --name-only HEAD^1 HEAD) || changed=""
@@ -134,10 +142,11 @@ jobs:
           fi
           printf '%s\n' "$changed"
           echo "bus=$(printf '%s\n' "$changed" | python3 tests/bus_scope.py)" >> "$GITHUB_OUTPUT"
+          echo "code=$(printf '%s\n' "$changed" | python3 tests/bus_scope.py --code)" >> "$GITHUB_OUTPUT"
 
   bus:
     needs: changes
-    if: needs.changes.outputs.bus == 'true'
+    if: needs.changes.outputs.bus != 'none'
     runs-on: ubuntu-latest
     # The fault-injected tests restart workers and bus servers, and stall a worker's bus
     # connection for 60 s, once per server and library.
@@ -176,9 +185,15 @@ jobs:
         run: curl --silent --fail --retry 30 --retry-delay 1 --retry-all-errors "$LF_TEST_TOXIPROXY/version"
       # With CI set, a test that finds no server fails, never skips, and one test fails
       # unless LF_TEST_BUS_URLS names exactly the three servers above.
-      - run: uv run --no-sync pytest -m bus --durations=10
+      # The tier's test files: none named runs the whole tier.
+      - run: uv run --no-sync pytest -m bus --durations=10 $(python3 tests/bus_scope.py --tests "$TIER")
+        env:
+          TIER: ${{ needs.changes.outputs.bus }}
 
   package:
+    # No test reads .claude/: a change to nothing else needs only lint (tests/bus_scope.py).
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
