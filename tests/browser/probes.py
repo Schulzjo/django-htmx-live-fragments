@@ -7,6 +7,10 @@ aborted; every EventSource the page creates (`lf.streams`), with the URL it was 
 when it opened and closed, and each frame it received; and each delay a stream's listener
 asked `setTimeout` for while handling a frame (`lf.timers`). A test that sets
 `window.lfStreamUrl` in an init script of its own changes the URL a stream connects to.
+
+A request's `done` is taken at `readystatechange` DONE, before htmx's `onload` runs: the
+client sends a pending refresh from there, so an end taken at `load` comes after the next
+request was sent, and a correct client looks like it had two in flight.
 """
 
 from __future__ import annotations
@@ -36,8 +40,14 @@ PAGE_HELPERS = r"""
     return open.call(this, method, url, ...rest);
   };
   XMLHttpRequest.prototype.send = function (...args) {
-    const request = {...this.lfProbe, sent: performance.now(), ended: null, status: null};
+    // `wrappers`: how many elements on the page have this URL as their `hx-get` when it is sent.
+    const wrappers = [...document.querySelectorAll('[hx-get]')]
+      .filter((el) => el.getAttribute('hx-get') === this.lfProbe?.url).length;
+    const request = {...this.lfProbe, sent: performance.now(), done: null, ended: null, status: null, wrappers};
     requests.push(request);
+    this.addEventListener('readystatechange', () => {
+      if (this.readyState === XMLHttpRequest.DONE && request.done === null) request.done = performance.now();
+    });
     for (const how of ['load', 'abort', 'error', 'timeout']) {
       this.addEventListener(how, () => {
         if (request.ended === null) { request.ended = how; request.status = this.status; }
@@ -50,6 +60,8 @@ PAGE_HELPERS = r"""
     return request.method === 'GET' && match ? match[1] : null;
   };
   const streams = [];
+  // Every EventSource the page created, for `lf.openStreams()`.
+  const sources = [];
   // Each delay a listener of a stream asks `setTimeout` for while it handles a frame.
   const timers = [];
   let handling = null;
@@ -66,6 +78,7 @@ PAGE_HELPERS = r"""
       const asked = new URL(String(url), location.href);
       const sent = window.lfStreamUrl ? window.lfStreamUrl(new URL(asked)) : asked;
       super(String(sent), init);
+      sources.push(this);
       const stream = {url: asked.pathname + asked.search, opened: null, closed: null, frames: []};
       streams.push(stream);
       this.addEventListener('open', () => { if (stream.opened === null) stream.opened = performance.now(); });
@@ -98,6 +111,40 @@ PAGE_HELPERS = r"""
     refreshes: () => requests.map(keyOf).filter((key) => key !== null),
     refreshesOf: (key) => requests.filter((request) => keyOf(request) === key),
     posts: () => requests.filter((request) => request.method === 'POST'),
+    openStreams: () => sources.filter((source) => source.readyState !== EventSource.CLOSED).length,
+    // The most refresh-view requests of one URL, so of one ref, in flight at once, by URL,
+    // and the most wrappers of that URL on the page when one of them was sent.
+    mostInFlight: () => {
+      const byUrl = {};
+      for (const request of requests) {
+        if (request.method === 'GET' && request.url.startsWith('/_live/f/')) (byUrl[request.url] ??= []).push(request);
+      }
+      const most = {};
+      for (const [url, sent] of Object.entries(byUrl)) {
+        // An end at the same moment as a send comes first: the two weren't in flight together.
+        const steps = sent.flatMap((r) => [[r.sent, 1], [r.done ?? Infinity, -1]]);
+        steps.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        let now = 0;
+        let inFlight = 0;
+        for (const [, step] of steps) { now += step; inFlight = Math.max(inFlight, now); }
+        most[url] = {inFlight, wrappers: Math.max(...sent.map((r) => r.wrappers))};
+      }
+      return most;
+    },
+    // What each wrapper of `key` put on the page shows, in order, from now on.
+    watch: (key) => {
+      const shown = [];
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (!(node instanceof Element)) continue;
+            const found = [node, ...node.querySelectorAll('[data-lf-key]')].filter((el) => el.dataset.lfKey === key);
+            for (const el of found) shown.push(el.querySelector(':scope > .n')?.textContent ?? el.textContent.trim());
+          }
+        }
+      }).observe(document.body, {childList: true, subtree: true});
+      return shown;
+    },
     W: (key) => document.querySelector(`[data-lf-key="${key}"]`),
     wait: (ms) => new Promise((done) => setTimeout(done, ms)),
     // The detail of the next `type` event dispatched on `el` itself, not bubbled from inside it.
@@ -145,6 +192,7 @@ class Probes:
         target: str | None = None,
         link: str | None = None,
         topic: str | None = None,
+        bare: bool = False,
     ) -> str:
         """A new probe's key, its plan set: one key per test, since the server is shared."""
         key = uuid.uuid4().hex
@@ -157,6 +205,7 @@ class Probes:
             target=target,
             link=link,
             topic=topic,
+            bare=bare,
         )
         return key
 
@@ -171,6 +220,7 @@ class Probes:
         target: str | None = None,
         link: str | None = None,
         topic: str | None = None,
+        bare: bool = False,
     ) -> None:
         """Sets the probe's plan, and counts its requests from 0 again."""
         form: dict[str, str | float | bool] = {"children": ",".join(children)}
@@ -179,6 +229,8 @@ class Probes:
                 form[field] = listed
         texts = {"button": button, "target": target, "link": link, "topic": topic}
         form.update({field: value for field, value in texts.items() if value is not None})
+        if bare:
+            form["bare"] = True
         response = self.page.request.post(f"{self.live_url}/probes/{key}/", form=form)
         assert (response.status, response.text()) == (HTTPStatus.OK, "planned")
 
@@ -201,5 +253,20 @@ class Probes:
         self.page.goto(self.live_url + path)
         self.page.wait_for_function("() => window.htmx !== undefined", timeout=SCRIPT_MS)
 
+    def publish(self, topic: str) -> None:
+        """Publishes a probe topic through the server: a probe's key, or the topic its plan names."""
+        response = self.page.request.post(f"{self.live_url}/probes/{topic}/publish/")
+        assert (response.status, response.text()) == (HTTPStatus.OK, "published")
+
     def htmx_version(self) -> tuple[int, ...]:
         return tuple(int(part) for part in self.page.evaluate("htmx.version").split("."))
+
+
+def audit(page: Page) -> None:
+    """What every page with the client holds when it closes: exactly one stream open, and never
+    two refreshes of one ref in flight at once (docs/spec/client.md#refreshing). A refresh of a
+    ref sends one request per wrapper of it, so a ref on the page twice has two at once."""
+    found = page.evaluate("() => ({open: lf.openStreams(), mostInFlight: lf.mostInFlight()})")
+    assert found["open"] == 1, f"{found['open']} streams open"
+    over = {url: most for url, most in found["mostInFlight"].items() if most["inFlight"] > max(most["wrappers"], 1)}
+    assert over == {}

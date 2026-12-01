@@ -12,6 +12,7 @@ from tests.project.testapp.models import Room
 from tests.project.testapp.models import rooms_for
 from tests.project.testapp.topics import note_topic
 from tests.project.testapp.topics import probe_topic
+from tests.project.testapp.topics import room_topic
 
 
 class NoteFragment(LiveFragment):
@@ -46,6 +47,10 @@ class RoomBase(LiveFragment):
 
     def allowed(self) -> bool:
         return self.room is not None
+
+    def refresh_on(self) -> list[str]:
+        # What `services.rename_room` publishes; called only once `allowed()` is true.
+        return [room_topic(self.room.pk)]  # type: ignore[union-attr]
 
     def context(self) -> dict[str, Any]:
         return {"room": self.room}
@@ -113,6 +118,7 @@ class ProbeFragment(LiveFragment):
             "button": plan.button,
             "target": plan.target,
             "link": plan.link,
+            "bare": plan.bare,
         }
 
 
