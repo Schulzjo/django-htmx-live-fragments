@@ -41,6 +41,9 @@
 
   // A refresh's longest wait, after which it counts as failed and its request is aborted.
   const REFRESH_TIMEOUT = 30_000;
+  // A failed ref's first retry comes after a random 3 to 6 s, doubled per consecutive failure up to 60 s.
+  const RETRY_FIRST = [3000, 6000];
+  const RETRY_CAP = 60_000;
 
   // One refresh in flight and one pending per ref, keyed by the ref string, which survives
   // the swap; the element doesn't. htmx's own queue would drop the trailing refresh.
@@ -64,32 +67,47 @@
     }
   }
 
+  // Only the refresh view's own responses carry its mark; any other status is a failure.
+  const marked = (xhr) => xhr !== null && xhr.getResponseHeader("LF-Response") === "1";
+  const isGone = (xhr) => marked(xhr) && (xhr.status === 403 || xhr.status === 404);
+
   // Resolves when the element's own request ends, or after REFRESH_TIMEOUT. The listeners are
   // on the element: one detached before its response arrives gets `htmx:afterRequest` only
-  // there. The request is known by its `xhr`, since an ancestor gets a second
-  // `htmx:afterRequest` for a request made inside it.
+  // there. The request is known by its `xhr`, since the events of a request made inside the
+  // wrapper bubble to it, and an ancestor gets a second `htmx:afterRequest` for it.
   function refreshElement(el) {
+    const ref = refOf(el);
     return new Promise((done) => {
       let xhr = null;
       const onBefore = (event) => {
         if (event.detail.elt === el) xhr = event.detail.xhr;
       };
-      const onAfter = (event) => {
-        if (event.detail.xhr === xhr) finish();
+      // Only a marked 200 is swapped, whatever `htmx.config.responseHandling` says.
+      const onSwap = (event) => {
+        if (xhr === null || event.detail.xhr !== xhr) return;
+        if (!(marked(xhr) && xhr.status === 200)) event.detail.shouldSwap = false;
+        // Gone is an answer, not an error: htmx neither fires its error events nor logs it.
+        if (isGone(xhr)) event.detail.isError = false;
       };
-      const finish = () => {
+      const onAfter = (event) => {
+        if (event.detail.xhr === xhr) finish(xhr);
+      };
+      const finish = (result) => {
         el.removeEventListener("htmx:beforeRequest", onBefore);
+        el.removeEventListener("htmx:beforeSwap", onSwap);
         el.removeEventListener("htmx:afterRequest", onAfter);
         clearTimeout(timer);
+        onResult(el, ref, result);
         done();
       };
       // htmx brings no `htmx:afterRequest` for a request an app cancelled, and can no longer
-      // abort one it forgot when the element settled: the timer ends the wait itself.
+      // abort one it forgot when the element settled: the timer ends the wait itself, as a failure.
       const timer = setTimeout(() => {
-        finish();
+        finish(null);
         if (xhr) xhr.abort();
       }, REFRESH_TIMEOUT);
       el.addEventListener("htmx:beforeRequest", onBefore);
+      el.addEventListener("htmx:beforeSwap", onSwap);
       el.addEventListener("htmx:afterRequest", onAfter);
       // A swapped-in wrapper has no trigger listener until its swap settles.
       htmx.process(el);
@@ -100,6 +118,49 @@
         dispatching = null;
       }
     });
+  }
+
+  // Consecutive failures and the pending retry, per ref.
+  const failures = new Map();
+  const retries = new Map();
+
+  // A ref has succeeded, or been found gone, once no wrapper of it within reach is still stale:
+  // a ref on the page twice may have failed on its other wrapper.
+  function settled(ref) {
+    if (elementsFor(ref).some((el) => el.hasAttribute("data-lf-stale"))) return;
+    failures.delete(ref);
+    clearTimeout(retries.get(ref));
+    retries.delete(ref);
+  }
+
+  // `xhr` is null for a refresh that ended at REFRESH_TIMEOUT. See docs/spec/client.md#results.
+  function onResult(el, ref, xhr) {
+    if (marked(xhr) && xhr.status === 200) {
+      // htmx has swapped the new wrapper in, without the old one's marks.
+      settled(ref);
+    } else if (isGone(xhr)) {
+      const gone = new CustomEvent("lf:gone", { bubbles: true, cancelable: true, detail: { ref, status: xhr.status } });
+      // A `delete` swap runs htmx's cleanup, as `htmx.remove()` doesn't; `transition: false`
+      // keeps a view transition from holding the removal back.
+      if (el.dispatchEvent(gone)) htmx.swap(el, "", { swapStyle: "delete", transition: false });
+      else el.setAttribute("data-lf-gone", "");
+      // Deleted or marked gone, the element is out of reach now.
+      settled(ref);
+    } else {
+      el.setAttribute("data-lf-stale", "");
+      if (retries.has(ref)) return;
+      const count = failures.get(ref) ?? 0;
+      failures.set(ref, count + 1);
+      const delay = Math.min(random(...RETRY_FIRST) * 2 ** count, RETRY_CAP);
+      // A retry is an ordinary refresh, of the ref's elements on the page then: none, once they left.
+      retries.set(
+        ref,
+        setTimeout(() => {
+          retries.delete(ref);
+          refreshRef(ref);
+        }, delay),
+      );
+    }
   }
 
   // By hand: every `lf:refresh` on a wrapper or inside one, but the client's own, is stopped

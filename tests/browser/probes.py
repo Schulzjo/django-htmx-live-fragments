@@ -18,6 +18,7 @@ from __future__ import annotations
 import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from typing import Any
 from urllib.parse import urlencode
 
 if TYPE_CHECKING:
@@ -28,6 +29,16 @@ if TYPE_CHECKING:
 
 # A deferred script runs within milliseconds of the page loading; a loaded CI runner can take seconds.
 SCRIPT_MS = 10_000
+# Every jitter at its lower bound, so a publish's refresh leaves at once.
+NO_JITTER = "Math.random = () => 0;"
+# Long enough for a request the client wrongly sends, or wrongly holds back, to show.
+QUIET_MS = 1000
+# A pending refresh leaves within milliseconds of the swap before it; a loaded runner, a second.
+PROMPT_MS = 3000
+# A refresh held in flight for good shows as one that never leaves within this.
+HELD_MS = 5000
+# The client's timer, after which it ends a refresh's wait itself (client.md#refreshing).
+TIMER_MS = 30_000
 
 # Added before any script of the page, so it sees every XHR htmx sends.
 PAGE_HELPERS = r"""
@@ -193,6 +204,7 @@ class Probes:
         link: str | None = None,
         topic: str | None = None,
         bare: bool = False,
+        mark: bool = False,
     ) -> str:
         """A new probe's key, its plan set: one key per test, since the server is shared."""
         key = uuid.uuid4().hex
@@ -206,6 +218,7 @@ class Probes:
             link=link,
             topic=topic,
             bare=bare,
+            mark=mark,
         )
         return key
 
@@ -221,6 +234,7 @@ class Probes:
         link: str | None = None,
         topic: str | None = None,
         bare: bool = False,
+        mark: bool = False,
     ) -> None:
         """Sets the probe's plan, and counts its requests from 0 again."""
         form: dict[str, str | float | bool] = {"children": ",".join(children)}
@@ -231,6 +245,8 @@ class Probes:
         form.update({field: value for field, value in texts.items() if value is not None})
         if bare:
             form["bare"] = True
+        if mark:
+            form["mark"] = True
         response = self.page.request.post(f"{self.live_url}/probes/{key}/", form=form)
         assert (response.status, response.text()) == (HTTPStatus.OK, "planned")
 
@@ -270,3 +286,54 @@ def audit(page: Page) -> None:
     assert found["open"] == 1, f"{found['open']} streams open"
     over = {url: most for url, most in found["mostInFlight"].items() if most["inFlight"] > max(most["wrappers"], 1)}
     assert over == {}
+
+
+def open_page(probes: Probes, *, init: str = NO_JITTER, **path: Any) -> None:
+    """Opens a probe page with the client, once its stream is open."""
+    probes.page.add_init_script(init)
+    probes.open(probes.path(client="head", **path))
+    probes.page.wait_for_function("() => lf.streams.some((s) => s.opened !== null)", timeout=SCRIPT_MS)
+
+
+def on_dom_content_loaded(page: Page, script: str) -> None:
+    """Runs `script` on `DOMContentLoaded`, after htmx has loaded and before the client starts."""
+    page.add_init_script(f"document.addEventListener('DOMContentLoaded', () => {{ {script} }});")
+
+
+def requests(page: Page, key: str) -> list[dict[str, Any]]:
+    """The refresh-view requests of the probe `key`, in the order they were sent."""
+    found: list[dict[str, Any]] = page.evaluate("(key) => lf.refreshesOf(key)", key)
+    return found
+
+
+def until_ended(page: Page, key: str, count: int, timeout: float = HELD_MS) -> list[dict[str, Any]]:
+    """The requests of `key`, once `count` of them have ended."""
+    page.wait_for_function(
+        "([key, count]) => lf.refreshesOf(key).filter((r) => r.ended !== null).length >= count",
+        arg=[key, count],
+        timeout=timeout,
+    )
+    return requests(page, key)
+
+
+def until_sent(page: Page, key: str, count: int, timeout: float = HELD_MS) -> list[dict[str, Any]]:
+    page.wait_for_function("([key, count]) => lf.refreshesOf(key).length >= count", arg=[key, count], timeout=timeout)
+    return requests(page, key)
+
+
+def shown(page: Page, key: str) -> str | None:
+    found: str | None = page.evaluate("(key) => lf.W(key)?.querySelector(':scope > .n')?.textContent ?? null", key)
+    return found
+
+
+def watch(page: Page, key: str) -> None:
+    page.evaluate("(key) => { window.lfShown = window.lfShown || {}; window.lfShown[key] = lf.watch(key); }", key)
+
+
+def watched(page: Page, key: str) -> list[str]:
+    found: list[str] = page.evaluate("(key) => window.lfShown[key]", key)
+    return found
+
+
+def ends(found: list[dict[str, Any]]) -> list[str | None]:
+    return [request["ended"] for request in found]

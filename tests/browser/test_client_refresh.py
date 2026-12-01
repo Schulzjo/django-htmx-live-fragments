@@ -17,9 +17,23 @@ from typing import Any
 
 import pytest
 
+from tests.browser.probes import HELD_MS
+from tests.browser.probes import NO_JITTER
+from tests.browser.probes import PROMPT_MS
+from tests.browser.probes import QUIET_MS
 from tests.browser.probes import SCRIPT_MS
+from tests.browser.probes import TIMER_MS
 from tests.browser.probes import Probes
 from tests.browser.probes import audit
+from tests.browser.probes import ends
+from tests.browser.probes import on_dom_content_loaded
+from tests.browser.probes import open_page
+from tests.browser.probes import requests
+from tests.browser.probes import shown
+from tests.browser.probes import until_ended
+from tests.browser.probes import until_sent
+from tests.browser.probes import watch
+from tests.browser.probes import watched
 from tests.workers import create_note
 
 if TYPE_CHECKING:
@@ -34,16 +48,6 @@ if TYPE_CHECKING:
 
 REFRESHING = "client.md#refreshing"
 TWO_BEHAVIOURS = "client.md#two-htmx-behaviours-that-shape-it"
-# Every jitter at its lower bound, so a publish's refresh leaves at once.
-NO_JITTER = "Math.random = () => 0;"
-# Long enough for a request the client wrongly sends, or wrongly holds back, to show.
-QUIET_MS = 1000
-# A pending refresh leaves within milliseconds of the swap before it; a loaded runner, a second.
-PROMPT_MS = 3000
-# A refresh held in flight for good shows as one that never leaves within this.
-HELD_MS = 5000
-# The client's timer, after which it ends a refresh's wait itself (client.md#refreshing).
-TIMER_MS = 30_000
 # The latency `burst` holds each refresh at, above the required 200 ms.
 HOLD_SECONDS = 0.25
 
@@ -61,57 +65,6 @@ def audited() -> Iterator[list[Page]]:
 def probes(page: Page, live_url: str, audited: list[Page]) -> Probes:
     audited.append(page)
     return Probes(page, live_url)
-
-
-def open_page(probes: Probes, *, init: str = NO_JITTER, **path: Any) -> None:
-    """Opens a probe page with the client, once its stream is open."""
-    probes.page.add_init_script(init)
-    probes.open(probes.path(client="head", **path))
-    probes.page.wait_for_function("() => lf.streams.some((s) => s.opened !== null)", timeout=SCRIPT_MS)
-
-
-def on_dom_content_loaded(page: Page, script: str) -> None:
-    """Runs `script` on `DOMContentLoaded`, after htmx has loaded and before the client starts."""
-    page.add_init_script(f"document.addEventListener('DOMContentLoaded', () => {{ {script} }});")
-
-
-def requests(page: Page, key: str) -> list[dict[str, Any]]:
-    """The refresh-view requests of the probe `key`, in the order they were sent."""
-    found: list[dict[str, Any]] = page.evaluate("(key) => lf.refreshesOf(key)", key)
-    return found
-
-
-def until_ended(page: Page, key: str, count: int, timeout: float = HELD_MS) -> list[dict[str, Any]]:
-    """The requests of `key`, once `count` of them have ended."""
-    page.wait_for_function(
-        "([key, count]) => lf.refreshesOf(key).filter((r) => r.ended !== null).length >= count",
-        arg=[key, count],
-        timeout=timeout,
-    )
-    return requests(page, key)
-
-
-def until_sent(page: Page, key: str, count: int, timeout: float = HELD_MS) -> list[dict[str, Any]]:
-    page.wait_for_function("([key, count]) => lf.refreshesOf(key).length >= count", arg=[key, count], timeout=timeout)
-    return requests(page, key)
-
-
-def shown(page: Page, key: str) -> str | None:
-    found: str | None = page.evaluate("(key) => lf.W(key)?.querySelector(':scope > .n')?.textContent ?? null", key)
-    return found
-
-
-def watch(page: Page, key: str) -> None:
-    page.evaluate("(key) => { window.lfShown = window.lfShown || {}; window.lfShown[key] = lf.watch(key); }", key)
-
-
-def watched(page: Page, key: str) -> list[str]:
-    found: list[str] = page.evaluate("(key) => window.lfShown[key]", key)
-    return found
-
-
-def ends(found: list[dict[str, Any]]) -> list[str | None]:
-    return [request["ended"] for request in found]
 
 
 # One in flight and one pending.
