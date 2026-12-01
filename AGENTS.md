@@ -34,9 +34,12 @@ uv run mutmut run && uv run mutmut results   # mutants of the modules in [tool.m
 ```
 
 Before handing work back, run, in order: `ruff check --fix`, `ruff check`, `ruff format`,
-`mypy`, and the tests you touched. CI runs the full matrix (Python 3.12–3.15 × Django 5.2,
-6.0, 6.1) on every push, the browser tests in Chromium, Firefox and WebKit, and the bus
-tests against all three servers.
+`mypy`, and the tests you touched. CI runs on each pull request and each push to `main`,
+not on a merge into `initial-implementation`, so a PR merges there only when it's up to
+date with it. CI runs the full matrix (Python 3.12–3.15 × Django 5.2, 6.0, 6.1), the browser tests in Chromium, Firefox and WebKit, and the bus
+tests against all three servers whenever the change can reach them. `tests/bus_scope.py`
+decides, the same way locally and in CI: docs, `.claude/`, browser tests and the client's
+JavaScript can't reach them, nor can a module the bus tier never loads.
 
 A browser test lives in `tests/browser/` and runs against the test project served by
 uvicorn in a subprocess (the `live_url` fixture). It changes data through the server, never
