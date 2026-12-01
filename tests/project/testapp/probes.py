@@ -4,7 +4,9 @@ A browser test sets a probe's plan through the server (`POST /probes/<key>/`), a
 changes any data. The middleware numbers each of the probe's refresh-view requests, waits
 the plan's delay for that number, and sets the status the probe fragments then make the
 real refresh view answer (`fragments.py`): 403 through `allowed()`, 404 through
-`key_type`, 500 by raising. A probe without a plan renders as any fragment does.
+`key_type`, 500 by raising. Any other status the middleware answers itself, in front of the
+view, as an app's middleware or a rate limiter would: with `LF-Response: 1` when the plan
+says `mark`. A probe without a plan renders as any fragment does.
 """
 
 from __future__ import annotations
@@ -35,6 +37,8 @@ if TYPE_CHECKING:
     from django.http import HttpRequest
 
 # A probe fragment's refresh URL, under the test project's `_live/` include.
+# The statuses the refresh view answers for a probe; the middleware answers any other itself.
+VIEW_STATUSES = frozenset({HTTPStatus.OK, HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND, HTTPStatus.INTERNAL_SERVER_ERROR})
 REFRESH_PATH = re.compile(r"/_live/f/testapp\.probe(?:_row|_item)?/(?P<key>[A-Za-z0-9_-]+)/")
 PAGE_LISTS = ("f", "row", "item")
 
@@ -56,6 +60,8 @@ class Plan:
     topic: str | None = None
     # The children directly inside the wrapper, without the `<div class="children">` around them.
     bare: bool = False
+    # Whether the middleware's own answers carry `LF-Response: 1`, as the view's do.
+    mark: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -65,6 +71,16 @@ class Planned:
     key: str
     status: int
     delay: int
+    mark: bool
+
+    def answer(self) -> HttpResponse | None:
+        """The middleware's own response, for a status the view doesn't answer; else None."""
+        if self.status in VIEW_STATUSES:
+            return None
+        response = HttpResponse('<p class="foreign">answered in front of the view</p>', status=self.status)
+        if self.mark:
+            response["LF-Response"] = "1"
+        return response
 
 
 _lock = threading.Lock()
@@ -103,7 +119,12 @@ def _start(request: HttpRequest) -> Planned | None:
             return None
         n = _requests[key] = _requests.get(key, 0) + 1
         steps = _plans[key]
-    planned = Planned(key, steps.statuses[min(n, len(steps.statuses)) - 1], steps.delays[min(n, len(steps.delays)) - 1])
+    planned = Planned(
+        key,
+        steps.statuses[min(n, len(steps.statuses)) - 1],
+        steps.delays[min(n, len(steps.delays)) - 1],
+        steps.mark,
+    )
     _current.set(planned)
     return planned
 
@@ -118,6 +139,8 @@ def probe_middleware(
             planned = _start(request)
             if planned is not None and planned.delay:
                 await asyncio.sleep(planned.delay / 1000)
+            if planned is not None and (answer := planned.answer()) is not None:
+                return answer
             return await cast("Awaitable[HttpResponse]", get_response(request))
 
         return middleware
@@ -126,6 +149,8 @@ def probe_middleware(
         planned = _start(request)
         if planned is not None and planned.delay:
             time.sleep(planned.delay / 1000)
+        if planned is not None and (answer := planned.answer()) is not None:
+            return answer
         return cast("HttpResponse", get_response(request))
 
     return sync_middleware
@@ -138,8 +163,8 @@ def _numbers(value: str) -> tuple[int, ...]:
 @require_POST
 def set_plan(request: HttpRequest, key: str) -> HttpResponse:
     """The probe `key`'s plan, from the form fields `statuses`, `delays` (comma-separated),
-    `children` (comma-separated keys), `button`, `target`, `link`, `topic` and `bare` (any
-    value); a field left out keeps its default."""
+    `children` (comma-separated keys), `button`, `target`, `link`, `topic`, and `bare` and
+    `mark` (any value); a field left out keeps its default."""
     data = request.POST
     new = Plan(
         statuses=_numbers(data["statuses"]) if "statuses" in data else Plan.statuses,
@@ -150,6 +175,7 @@ def set_plan(request: HttpRequest, key: str) -> HttpResponse:
         link=data.get("link"),
         topic=data.get("topic"),
         bare="bare" in data,
+        mark="mark" in data,
     )
     with _lock:
         _plans[key] = new
@@ -159,9 +185,10 @@ def set_plan(request: HttpRequest, key: str) -> HttpResponse:
 
 @require_POST
 def post(request: HttpRequest) -> HttpResponse:
-    """A probe's button: answers after `delay` ms, with `HX-Trigger: <trigger>` if given."""
+    """A probe's button: answers after `delay` ms with `status` (200 by default), with
+    `HX-Trigger: <trigger>` if given."""
     time.sleep(int(request.GET.get("delay", "0")) / 1000)
-    response = HttpResponse("<b>posted</b>")
+    response = HttpResponse("<b>posted</b>", status=int(request.GET.get("status", HTTPStatus.OK)))
     if "trigger" in request.GET:
         response["HX-Trigger"] = request.GET["trigger"]
     return response
