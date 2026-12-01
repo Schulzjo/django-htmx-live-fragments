@@ -24,9 +24,6 @@ from django_live_fragments.templatetags.live_fragments import register
 
 INDEX = Path(__file__).resolve().parent.parent / "docs" / "spec" / "index.md"
 
-# Public names the spec lists that a later phase ships; each PR that adds one removes it here.
-TAGS_TO_COME = {"live_fragments_js"}  # with the client, phase 4
-
 
 def _budget_names() -> set[str]:
     """Every backticked name in the budget's table, as written there."""
@@ -93,9 +90,7 @@ def test_the_package_has_one_template_library() -> None:
 def test_the_template_library_registers_the_budgets_tags() -> None:
     registered = set(register.tags) | set(register.filters)
 
-    assert _budget_tags() >= TAGS_TO_COME
-    assert registered.isdisjoint(TAGS_TO_COME)
-    assert registered == _budget_tags() - TAGS_TO_COME
+    assert registered == _budget_tags()
 
 
 @pytest.mark.spec("index.md#concepts-a-user-holds-the-budget")
@@ -131,9 +126,4 @@ def test_the_public_names_import_from_where_the_spec_says() -> None:
 @pytest.mark.spec("index.md#what-the-user-writes")
 def test_the_template_library_loads_by_its_name() -> None:
     assert Template("{% load live_fragments %}ok").render(Context()) == "ok"
-
-
-@pytest.mark.spec("index.md#what-the-user-writes")
-def test_the_names_still_to_come_are_absent() -> None:
-    # Each fails once its name ships, so the PR that ships it moves it into the tests above.
-    assert "live_fragments_js" not in register.tags
+    assert {"live_fragment", "live_fragments_js"} <= set(register.tags)

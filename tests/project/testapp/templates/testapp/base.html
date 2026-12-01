@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8">
     <title>{% block title %}{% endblock %}</title>
+    {% block first %}{% endblock %}
     <script src="{% static htmx_script %}" defer></script>
     {% block head %}{% endblock %}
   </head>

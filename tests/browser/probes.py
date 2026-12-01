@@ -1,8 +1,12 @@
 """Probe fragments in a browser: their plans, their page, and `window.lf`, the page's helpers.
 
 A probe is a fragment of the test project whose refresh view answers what its plan says
-(`tests/project/testapp/probes.py`). `lf` records every XHR the page sends, with how it
-ended, so a test sees whether htmx issued a request and whether it was aborted.
+(`tests/project/testapp/probes.py`). `lf` records every XHR the page sends, with when it was
+sent and how it ended, so a test sees whether htmx issued a request and whether it was
+aborted; every EventSource the page creates (`lf.streams`), with the URL it was asked for,
+when it opened and closed, and each frame it received; and each delay a stream's listener
+asked `setTimeout` for while handling a frame (`lf.timers`). A test that sets
+`window.lfStreamUrl` in an init script of its own changes the URL a stream connects to.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ PAGE_HELPERS = r"""
     return open.call(this, method, url, ...rest);
   };
   XMLHttpRequest.prototype.send = function (...args) {
-    const request = {...this.lfProbe, ended: null, status: null};
+    const request = {...this.lfProbe, sent: performance.now(), ended: null, status: null};
     requests.push(request);
     for (const how of ['load', 'abort', 'error', 'timeout']) {
       this.addEventListener(how, () => {
@@ -45,8 +49,51 @@ PAGE_HELPERS = r"""
     const match = /^\/_live\/f\/[^/]+\/([^/]+)\/$/.exec(request.url);
     return request.method === 'GET' && match ? match[1] : null;
   };
+  const streams = [];
+  // Each delay a listener of a stream asks `setTimeout` for while it handles a frame.
+  const timers = [];
+  let handling = null;
+  const setTimeoutNative = window.setTimeout;
+  window.setTimeout = function (callback, delay, ...rest) {
+    if (handling !== null) timers.push({type: handling, delay: Number(delay) || 0});
+    return setTimeoutNative.call(this, callback, delay, ...rest);
+  };
+  const Native = window.EventSource;
+  const wrapped = new WeakMap();
+  // A subclass, so `instanceof EventSource` and `EventSource.CLOSED` hold as without it.
+  window.EventSource = class extends Native {
+    constructor(url, init) {
+      const asked = new URL(String(url), location.href);
+      const sent = window.lfStreamUrl ? window.lfStreamUrl(new URL(asked)) : asked;
+      super(String(sent), init);
+      const stream = {url: asked.pathname + asked.search, opened: null, closed: null, frames: []};
+      streams.push(stream);
+      this.addEventListener('open', () => { if (stream.opened === null) stream.opened = performance.now(); });
+      for (const type of ['heartbeat', 'refresh', 'refresh-all', 'rotate', 'warning']) {
+        this.addEventListener(type, (e) => {
+          stream.frames.push({type, id: e.lastEventId, data: e.data, at: performance.now()});
+        });
+      }
+      const close = this.close.bind(this);
+      this.close = () => { if (stream.closed === null) stream.closed = performance.now(); close(); };
+    }
+    addEventListener(type, listener, options) {
+      if (typeof listener === 'function' && !wrapped.has(listener)) {
+        wrapped.set(listener, function (e) {
+          handling = e.type;
+          try { return listener.call(this, e); } finally { handling = null; }
+        });
+      }
+      return super.addEventListener(type, wrapped.get(listener) || listener, options);
+    }
+    removeEventListener(type, listener, options) {
+      return super.removeEventListener(type, wrapped.get(listener) || listener, options);
+    }
+  };
   window.lf = {
     requests,
+    streams,
+    timers,
     // The key of each refresh-view request sent so far, in order.
     refreshes: () => requests.map(keyOf).filter((key) => key !== null),
     refreshesOf: (key) => requests.filter((request) => keyOf(request) === key),
@@ -97,10 +144,20 @@ class Probes:
         button: str | None = None,
         target: str | None = None,
         link: str | None = None,
+        topic: str | None = None,
     ) -> str:
         """A new probe's key, its plan set: one key per test, since the server is shared."""
         key = uuid.uuid4().hex
-        self.plan(key, statuses=statuses, delays=delays, children=children, button=button, target=target, link=link)
+        self.plan(
+            key,
+            statuses=statuses,
+            delays=delays,
+            children=children,
+            button=button,
+            target=target,
+            link=link,
+            topic=topic,
+        )
         return key
 
     def plan(  # noqa: PLR0913 (one keyword per field of the plan)
@@ -113,13 +170,14 @@ class Probes:
         button: str | None = None,
         target: str | None = None,
         link: str | None = None,
+        topic: str | None = None,
     ) -> None:
         """Sets the probe's plan, and counts its requests from 0 again."""
         form: dict[str, str | float | bool] = {"children": ",".join(children)}
         for field, numbers in (("statuses", statuses), ("delays", delays)):
             if listed := ",".join(map(str, numbers)):
                 form[field] = listed
-        texts = {"button": button, "target": target, "link": link}
+        texts = {"button": button, "target": target, "link": link, "topic": topic}
         form.update({field: value for field, value in texts.items() if value is not None})
         response = self.page.request.post(f"{self.live_url}/probes/{key}/", form=form)
         assert (response.status, response.text()) == (HTTPStatus.OK, "planned")

@@ -11,6 +11,7 @@ from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
 from tests.project.testapp.models import rooms_for
 from tests.project.testapp.topics import note_topic
+from tests.project.testapp.topics import probe_topic
 
 
 class NoteFragment(LiveFragment):
@@ -94,6 +95,12 @@ class ProbeFragment(LiveFragment):
 
     def allowed(self) -> bool:
         return probes.planned_status(self.key) != HTTPStatus.FORBIDDEN
+
+    def refresh_on(self) -> list[str]:
+        # What `POST /probes/<topic>/publish/` publishes.
+        if self.key is None:
+            return []
+        return [probe_topic(probes.plan(self.key).topic or self.key)]
 
     def context(self) -> dict[str, Any]:
         if probes.planned_status(self.key) == HTTPStatus.INTERNAL_SERVER_ERROR:
