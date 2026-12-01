@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from collections.abc import Mapping
 
     from playwright.sync_api import Page
 
@@ -87,20 +88,22 @@ class Probes:
         self.live_url = live_url
         page.add_init_script(PAGE_HELPERS)
 
-    def new(
+    def new(  # noqa: PLR0913 (one keyword per field of the plan)
         self,
         *,
         statuses: Iterable[int] = (),
         delays: Iterable[int] = (),
         children: Iterable[str] = (),
         button: str | None = None,
+        target: str | None = None,
+        link: str | None = None,
     ) -> str:
         """A new probe's key, its plan set: one key per test, since the server is shared."""
         key = uuid.uuid4().hex
-        self.plan(key, statuses=statuses, delays=delays, children=children, button=button)
+        self.plan(key, statuses=statuses, delays=delays, children=children, button=button, target=target, link=link)
         return key
 
-    def plan(
+    def plan(  # noqa: PLR0913 (one keyword per field of the plan)
         self,
         key: str,
         *,
@@ -108,20 +111,32 @@ class Probes:
         delays: Iterable[int] = (),
         children: Iterable[str] = (),
         button: str | None = None,
+        target: str | None = None,
+        link: str | None = None,
     ) -> None:
         """Sets the probe's plan, and counts its requests from 0 again."""
         form: dict[str, str | float | bool] = {"children": ",".join(children)}
         for field, numbers in (("statuses", statuses), ("delays", delays)):
             if listed := ",".join(map(str, numbers)):
                 form[field] = listed
-        if button is not None:
-            form["button"] = button
+        texts = {"button": button, "target": target, "link": link}
+        form.update({field: value for field, value in texts.items() if value is not None})
         response = self.page.request.post(f"{self.live_url}/probes/{key}/", form=form)
         assert (response.status, response.text()) == (HTTPStatus.OK, "planned")
 
-    def path(self, *, f: Iterable[str] = (), row: Iterable[str] = (), item: Iterable[str] = (), **more: str) -> str:
-        """The path of a page of probes: `f` in `#root`, `row` in a table, `item` in a list."""
+    def path(
+        self,
+        *,
+        f: Iterable[str] = (),
+        row: Iterable[str] = (),
+        item: Iterable[str] = (),
+        attrs: Mapping[str, str] | None = None,
+        **more: str,
+    ) -> str:
+        """The path of a page of probes: `f` in `#root`, `row` in a table, `item` in a list,
+        and `attrs` on `<body>`."""
         query = [("f", key) for key in f] + [("row", key) for key in row] + [("item", key) for key in item]
+        query += [("attr", f"{name}={value}") for name, value in (attrs or {}).items()]
         return "/probes/?" + urlencode(query + list(more.items()))
 
     def open(self, path: str) -> None:

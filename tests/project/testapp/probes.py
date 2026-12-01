@@ -25,6 +25,8 @@ from django.shortcuts import render
 from django.utils.decorators import sync_and_async_middleware
 from django.views.decorators.http import require_POST
 
+from tests import htmx
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable
     from collections.abc import Callable
@@ -45,6 +47,10 @@ class Plan:
     children: tuple[str, ...] = ()
     # The query string of the button's `hx-post` (`delay=…`, `trigger=…`); None for no button.
     button: str | None = None
+    # Where the button's `hx-target="#main"` sits: "own" on it, "around" on a `<div>` around it.
+    target: str | None = None
+    # The `href` of an `<a class="probe-link">` inside the probe; None for no link.
+    link: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -127,13 +133,15 @@ def _numbers(value: str) -> tuple[int, ...]:
 @require_POST
 def set_plan(request: HttpRequest, key: str) -> HttpResponse:
     """The probe `key`'s plan, from the form fields `statuses`, `delays` (comma-separated),
-    `children` (comma-separated keys) and `button`; a field left out keeps its default."""
+    `children` (comma-separated keys), `button`, `target` and `link`; a field left out keeps its default."""
     data = request.POST
     new = Plan(
         statuses=_numbers(data["statuses"]) if "statuses" in data else Plan.statuses,
         delays=_numbers(data["delays"]) if "delays" in data else Plan.delays,
         children=tuple(data["children"].split(",")) if data.get("children") else (),
         button=data.get("button"),
+        target=data.get("target"),
+        link=data.get("link"),
     )
     with _lock:
         _plans[key] = new
@@ -153,8 +161,11 @@ def post(request: HttpRequest) -> HttpResponse:
 
 def page(request: HttpRequest) -> HttpResponse:
     """Probes in `#root` (`f`), in a table (`row`) and in a list (`item`), each repeatable;
-    `body` sets `<body>`'s attributes (`inherit` or `boost`), `link` an `<a id="link">`."""
+    `body` sets `<body>`'s attributes (`inherit` or `boost`), and each `attr=<name>=<value>`
+    one more; `ext=response-targets` loads that extension, `link` adds an `<a id="link">`."""
     context: dict[str, object] = {name: request.GET.getlist(name) for name in PAGE_LISTS}
     context["body"] = request.GET.get("body", "")
+    context["attributes"] = [attribute.partition("=")[::2] for attribute in request.GET.getlist("attr")]
+    context["extension"] = htmx.RESPONSE_TARGETS if request.GET.get("ext") == "response-targets" else ""
     context["link"] = request.GET.get("link", "")
     return render(request, "testapp/probe_page.html", context)

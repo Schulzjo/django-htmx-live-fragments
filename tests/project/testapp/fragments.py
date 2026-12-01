@@ -100,7 +100,13 @@ class ProbeFragment(LiveFragment):
             msg = f"probe {self.key} is planned to fail"
             raise ProbeError(msg)
         plan = probes.plan(self.key)  # type: ignore[arg-type]
-        return {"n": probes.requests(self.key), "children": plan.children, "button": plan.button}  # type: ignore[arg-type]
+        return {
+            "n": probes.requests(self.key),  # type: ignore[arg-type]
+            "children": plan.children,
+            "button": plan.button,
+            "target": plan.target,
+            "link": plan.link,
+        }
 
 
 class ProbeRow(ProbeFragment):

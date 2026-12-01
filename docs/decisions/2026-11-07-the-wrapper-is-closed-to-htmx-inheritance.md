@@ -71,6 +71,7 @@ Read in htmx 2.0.7: `getClosestAttributeValue` serves `hx-target`, `hx-swap`, `h
 the attribute, and a value of `unset` resolves to none. For an ancestor whose
 `hx-disinherit` names the attribute it returns `unset` whether or not that ancestor sets
 it, which is why `*` cuts `hx-boost` off too. An inherited `hx-target="this"` resolves to
-the element that declares it, not the one making the request. Not yet verified in a
-browser; the required tests "inheritance, page to wrapper" and "inheritance, wrapper to
-content" do that.
+the element that declares it, not the one making the request. Verified in a
+browser, against htmx 2.0.4 and 2.0.11 in Chromium, Firefox and WebKit, by
+`tests/browser/test_wrapper_inheritance.py`: the required tests "inheritance, page to
+wrapper" and "inheritance, wrapper to content", and a boosted link inside a fragment.

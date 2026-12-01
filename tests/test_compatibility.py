@@ -59,6 +59,12 @@ def test_the_vendored_htmx_is_the_npm_release(version: str) -> None:
     assert f"version: '{version}'".encode() in source
 
 
+def test_the_vendored_response_targets_is_the_npm_release() -> None:
+    source = (STATIC / htmx.RESPONSE_TARGETS).read_bytes()
+
+    assert hashlib.sha256(source).hexdigest() == htmx.RESPONSE_TARGETS_SHA256
+
+
 @pytest.mark.parametrize("version", ["2.0.4", "2.0.11"])
 def test_htmx_is_the_version_named(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
     monkeypatch.setenv("LF_TEST_HTMX", version)
