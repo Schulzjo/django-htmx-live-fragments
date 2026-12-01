@@ -22,6 +22,8 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Applies a browser test's plan to a probe fragment's refresh (testapp/probes.py).
+    "tests.project.testapp.probes.probe_middleware",
 ]
 
 ROOT_URLCONF = "tests.project.urls"

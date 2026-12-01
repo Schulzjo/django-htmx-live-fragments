@@ -1,0 +1,10 @@
+{% extends "testapp/base.html" %}{% load live_fragments %}
+{% block title %}Probes{% endblock %}
+{% block body_attributes %}{% if body == "inherit" %} hx-target="#main" hx-select="#nothing" hx-confirm="Sure?" hx-push-url="true"{% elif body == "boost" %} hx-boost="true"{% endif %}{% endblock %}
+{% block body %}
+<div id="main">main</div>
+<div id="root">{% for key in f %}{% live_fragment "testapp.probe" key=key %}{% endfor %}</div>
+{% if row %}<table><tbody id="rows"><tr><td>before</td></tr>{% for key in row %}{% live_fragment "testapp.probe_row" key=key %}{% endfor %}<tr><td>after</td></tr></tbody></table>{% endif %}
+{% if item %}<ul id="items"><li>before</li>{% for key in item %}{% live_fragment "testapp.probe_item" key=key %}{% endfor %}<li>after</li></ul>{% endif %}
+{% if link %}<a id="link" href="{{ link }}">next</a>{% endif %}
+{% endblock %}

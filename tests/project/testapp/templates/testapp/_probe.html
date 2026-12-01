@@ -1,0 +1,1 @@
+{% load live_fragments %}<span class="n">{{ n }}</span>{% if button is not None %}<button class="probe-button" hx-post="/probes/post/?{{ button }}">post</button>{% endif %}{% if children %}<div class="children">{% for child in children %}{% live_fragment "testapp.probe" key=child %}{% endfor %}</div>{% endif %}

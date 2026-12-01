@@ -1,0 +1,160 @@
+"""Probe fragments' plans: what the refresh view answers to a probe's next request.
+
+A browser test sets a probe's plan through the server (`POST /probes/<key>/`), as it
+changes any data. The middleware numbers each of the probe's refresh-view requests, waits
+the plan's delay for that number, and sets the status the probe fragments then make the
+real refresh view answer (`fragments.py`): 403 through `allowed()`, 404 through
+`key_type`, 500 by raising. A probe without a plan renders as any fragment does.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import dataclasses
+import re
+import threading
+import time
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+from typing import cast
+
+from asgiref.sync import iscoroutinefunction
+from django.http import HttpResponse
+from django.shortcuts import render
+from django.utils.decorators import sync_and_async_middleware
+from django.views.decorators.http import require_POST
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable
+    from collections.abc import Callable
+
+    from django.http import HttpRequest
+
+# A probe fragment's refresh URL, under the test project's `_live/` include.
+REFRESH_PATH = re.compile(r"/_live/f/testapp\.probe(?:_row|_item)?/(?P<key>[A-Za-z0-9_-]+)/")
+PAGE_LISTS = ("f", "row", "item")
+
+
+@dataclasses.dataclass(frozen=True)
+class Plan:
+    """Statuses and delays (ms) by request number, the last repeating; children and a button."""
+
+    statuses: tuple[int, ...] = (HTTPStatus.OK,)
+    delays: tuple[int, ...] = (0,)
+    children: tuple[str, ...] = ()
+    # The query string of the button's `hx-post` (`delay=…`, `trigger=…`); None for no button.
+    button: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class Planned:
+    """What the plan says for one refresh-view request of the probe `key`."""
+
+    key: str
+    status: int
+    delay: int
+
+
+_lock = threading.Lock()
+_plans: dict[str, Plan] = {}
+_requests: dict[str, int] = {}
+_current: contextvars.ContextVar[Planned | None] = contextvars.ContextVar("probe", default=None)
+
+
+def plan(key: str) -> Plan:
+    with _lock:
+        return _plans.get(key, Plan())
+
+
+def requests(key: str) -> int:
+    """How many refresh-view requests of the probe `key` have reached the view so far."""
+    with _lock:
+        return _requests.get(key, 0)
+
+
+def planned_status(key: object) -> int:
+    """The status the request being served must answer for the probe `key`: 200 unless its
+    plan says otherwise, and 200 for any other probe the request renders, such as a child."""
+    current = _current.get()
+    if current is None or current.key != key:
+        return HTTPStatus.OK
+    return current.status
+
+
+def _start(request: HttpRequest) -> Planned | None:
+    match = REFRESH_PATH.fullmatch(request.path)
+    if match is None:
+        return None
+    key = match["key"]
+    with _lock:
+        if key not in _plans:
+            return None
+        n = _requests[key] = _requests.get(key, 0) + 1
+        steps = _plans[key]
+    planned = Planned(key, steps.statuses[min(n, len(steps.statuses)) - 1], steps.delays[min(n, len(steps.delays)) - 1])
+    _current.set(planned)
+    return planned
+
+
+@sync_and_async_middleware
+def probe_middleware(
+    get_response: Callable[[HttpRequest], HttpResponse | Awaitable[HttpResponse]],
+) -> Callable[[HttpRequest], HttpResponse | Awaitable[HttpResponse]]:
+    if iscoroutinefunction(get_response):
+
+        async def middleware(request: HttpRequest) -> HttpResponse:
+            planned = _start(request)
+            if planned is not None and planned.delay:
+                await asyncio.sleep(planned.delay / 1000)
+            return await cast("Awaitable[HttpResponse]", get_response(request))
+
+        return middleware
+
+    def sync_middleware(request: HttpRequest) -> HttpResponse:
+        planned = _start(request)
+        if planned is not None and planned.delay:
+            time.sleep(planned.delay / 1000)
+        return cast("HttpResponse", get_response(request))
+
+    return sync_middleware
+
+
+def _numbers(value: str) -> tuple[int, ...]:
+    return tuple(int(number) for number in value.split(","))
+
+
+@require_POST
+def set_plan(request: HttpRequest, key: str) -> HttpResponse:
+    """The probe `key`'s plan, from the form fields `statuses`, `delays` (comma-separated),
+    `children` (comma-separated keys) and `button`; a field left out keeps its default."""
+    data = request.POST
+    new = Plan(
+        statuses=_numbers(data["statuses"]) if "statuses" in data else Plan.statuses,
+        delays=_numbers(data["delays"]) if "delays" in data else Plan.delays,
+        children=tuple(data["children"].split(",")) if data.get("children") else (),
+        button=data.get("button"),
+    )
+    with _lock:
+        _plans[key] = new
+        _requests[key] = 0
+    return HttpResponse("planned")
+
+
+@require_POST
+def post(request: HttpRequest) -> HttpResponse:
+    """A probe's button: answers after `delay` ms, with `HX-Trigger: <trigger>` if given."""
+    time.sleep(int(request.GET.get("delay", "0")) / 1000)
+    response = HttpResponse("<b>posted</b>")
+    if "trigger" in request.GET:
+        response["HX-Trigger"] = request.GET["trigger"]
+    return response
+
+
+def page(request: HttpRequest) -> HttpResponse:
+    """Probes in `#root` (`f`), in a table (`row`) and in a list (`item`), each repeatable;
+    `body` sets `<body>`'s attributes (`inherit` or `boost`), `link` an `<a id="link">`."""
+    context: dict[str, object] = {name: request.GET.getlist(name) for name in PAGE_LISTS}
+    context["body"] = request.GET.get("body", "")
+    context["link"] = request.GET.get("link", "")
+    return render(request, "testapp/probe_page.html", context)
