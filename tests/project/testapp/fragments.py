@@ -7,12 +7,14 @@ from typing import Any
 
 from django_live_fragments import LiveFragment
 from tests.project.testapp import probes
+from tests.project.testapp import services
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
 from tests.project.testapp.models import rooms_for
 from tests.project.testapp.topics import note_topic
 from tests.project.testapp.topics import probe_topic
 from tests.project.testapp.topics import room_topic
+from tests.project.testapp.topics import sales_topic
 
 
 class NoteFragment(LiveFragment):
@@ -35,6 +37,14 @@ class NoteFragment(LiveFragment):
         if self.key is None:
             return None
         return Note.objects.filter(pk=self.key).first()
+
+
+class NoteForm(NoteFragment):
+    """A note's title next to a form, two of whose inputs are `hx-preserve`
+    (docs/spec/recipes.md#forms-and-in-progress-input)."""
+
+    name = "testapp.note_form"
+    template = "testapp/_note_form.html"
 
 
 class RoomBase(LiveFragment):
@@ -77,6 +87,45 @@ class RoomByUuidFragment(RoomBase):
     @cached_property
     def room(self) -> Room | None:
         return rooms_for(self.request.user).filter(uuid=self.key).first()  # type: ignore[misc]
+
+
+class SalesChart(LiveFragment):
+    """recipes.md's `SalesChart`, keyed by a report so that tests share no chart. The option
+    has an `inside` data zoom, so a chart has a zoom to keep.
+
+    It sets no `name`, so it is an abstract base and isn't registered.
+    """
+
+    def allowed(self) -> bool:
+        return self.request.user.has_perm("testapp.view_sale")
+
+    def refresh_on(self) -> list[str]:
+        return [sales_topic(self.key)]  # type: ignore[arg-type]
+
+    def context(self) -> dict[str, Any]:
+        totals = services.sales_totals(self.key)  # type: ignore[arg-type]
+        option = {
+            "animation": False,
+            "xAxis": {"type": "category", "data": [str(day) for day in range(1, len(totals) + 1)]},
+            "yAxis": {"type": "value"},
+            "dataZoom": [{"type": "inside"}],
+            "series": [{"type": "line", "data": totals}],
+        }
+        return {"option": option, "data_id": f"chart-sales-{self.key}-data"}
+
+
+class SalesChartA(SalesChart):
+    """Option A: re-initialised on every swap."""
+
+    name = "testapp.sales_a"
+    template = "testapp/_sales_a.html"
+
+
+class SalesChartB(SalesChart):
+    """Option B: the chart's element is `hx-preserve`, and only its data is swapped."""
+
+    name = "testapp.sales_b"
+    template = "testapp/_sales_b.html"
 
 
 class ProbeError(Exception):

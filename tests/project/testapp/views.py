@@ -3,6 +3,7 @@ import os
 from http import HTTPStatus
 
 from django.contrib.auth import login
+from django.contrib.auth.models import Permission
 from django.contrib.auth.models import User
 from django.http import HttpRequest
 from django.http import HttpResponse
@@ -13,6 +14,7 @@ from django.views.decorators.http import require_POST
 
 from django_live_fragments import conf
 from django_live_fragments.backends import get_backend
+from tests import echarts
 from tests.project.testapp import services
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
@@ -87,9 +89,13 @@ def rename_room(request: HttpRequest, pk: int) -> HttpResponse:
 
 
 def live_page(request: HttpRequest) -> HttpResponse:
-    """Notes (`note`) and rooms (`room`) by pk, each repeatable, with the client: a room the
-    user isn't a member of renders nothing, as its fragment's `allowed()` says."""
-    context = {"notes": request.GET.getlist("note"), "rooms": request.GET.getlist("room")}
+    """Notes (`note`), notes' forms (`form`) and rooms (`room`) by pk, each repeatable, with the
+    client: a room the user isn't a member of renders nothing, as its fragment's `allowed()` says."""
+    context = {
+        "notes": request.GET.getlist("note"),
+        "forms": request.GET.getlist("form"),
+        "rooms": request.GET.getlist("room"),
+    }
     return render(request, "testapp/live_page.html", context)
 
 
@@ -108,3 +114,28 @@ async def stop_listener(request: HttpRequest) -> HttpResponse:
     listener.task.cancel()
     await asyncio.gather(listener.task, return_exceptions=True)
     return HttpResponse("stopped")
+
+
+@require_POST
+def set_sales_permission(request: HttpRequest, username: str) -> HttpResponse:
+    """Grants `username` `testapp.view_sale` when `allowed` is "1", else revokes it."""
+    user, _ = User.objects.get_or_create(username=username)
+    permission = Permission.objects.get(content_type__app_label="testapp", codename="view_sale")
+    if request.POST["allowed"] == "1":
+        user.user_permissions.add(permission)
+    else:
+        user.user_permissions.remove(permission)
+    return HttpResponse("set")
+
+
+@require_POST
+def record_sale(request: HttpRequest, report: str) -> HttpResponse:
+    services.record_sale(report, int(request.POST["total"]))
+    return HttpResponse("recorded")
+
+
+def charts_page(request: HttpRequest) -> HttpResponse:
+    """The reports' charts in option A (`a`) and option B (`b`), each repeatable, with the
+    client, echarts and the widgets recipe's lifecycle script."""
+    context = {"a": request.GET.getlist("a"), "b": request.GET.getlist("b"), "echarts_script": echarts.STATIC_PATH}
+    return render(request, "testapp/charts.html", context)

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 
+from tests import echarts
 from tests import htmx
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,6 +64,13 @@ def test_the_vendored_response_targets_is_the_npm_release() -> None:
     source = (STATIC / htmx.RESPONSE_TARGETS).read_bytes()
 
     assert hashlib.sha256(source).hexdigest() == htmx.RESPONSE_TARGETS_SHA256
+
+
+def test_the_vendored_echarts_is_the_npm_release() -> None:
+    source = (STATIC / echarts.STATIC_PATH).read_bytes()
+
+    assert hashlib.sha256(source).hexdigest() == echarts.SHA256
+    assert f'version="{echarts.VERSION}"'.encode() in source
 
 
 @pytest.mark.parametrize("version", ["2.0.4", "2.0.11"])

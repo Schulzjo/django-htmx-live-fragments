@@ -1,0 +1,8 @@
+{% extends "testapp/base.html" %}{% load live_fragments static %}
+{% block title %}Charts{% endblock %}
+{% block head %}{% live_fragments_js %}<script src="{% static echarts_script %}" defer></script><script src="{% static 'testapp/charts.js' %}" defer></script>
+<style>.chart { width: 600px; height: 300px; }</style>{% endblock %}
+{% block body %}
+{% for key in a %}{% live_fragment "testapp.sales_a" key=key %}{% endfor %}
+{% for key in b %}{% live_fragment "testapp.sales_b" key=key %}{% endfor %}
+{% endblock %}
