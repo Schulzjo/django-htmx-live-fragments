@@ -96,14 +96,31 @@ start_session() {
   echo "$id"
 }
 
+# An earlier run keeps a blocked or overdue PR's session open for the maintainer, as a
+# background session with `state` `blocked` (or `done`) and no `status`. This run holds the
+# lock, so that run is over: stop each such session, which `claude --resume` brings back.
+# One in any other state may still be working, and holds the checkout.
+stop_leftovers() {
+  local id sid name
+  while IFS=$'\t' read -r id sid name; do
+    [ -n "$id" ] || continue
+    claude stop "$id" >/dev/null 2>&1 || true
+    for _ in $(seq 30); do [ -z "$(agent "$id" id)" ] && break; sleep 2; done
+    log "stopped '$name', left open by an earlier run (claude --resume $sid brings it back)"
+  done < <(claude agents --json 2>/dev/null | jq -r --arg cwd "$ROOT" \
+    '.[] | select(.cwd == $cwd and .kind == "background" and ((.name // "") | startswith("auto PR "))
+                  and (.state == "blocked" or .state == "done")) | [.id, .sessionId, .name] | @tsv')
+}
+
 preflight() {
   [ -z "$(git status --porcelain)" ] || { log "the main checkout has changes: $(git status --short | head -3 | tr '\n' ' ')"; return 1; }
+  stop_leftovers
   # `claude agents` also lists every interactive session ever left open, as `idle` with no
   # `state`: only one that isn't idle (working, or waiting for an answer) holds the checkout.
   local busy
   busy=$(claude agents --json 2>/dev/null | jq -r --arg cwd "$ROOT" \
-         '[.[] | select(.cwd == $cwd and .status != "idle")] | map(.name) | join(", ")')
-  [ -z "$busy" ] || { log "another session is working in $ROOT: $busy"; return 1; }
+         '[.[] | select(.cwd == $cwd and .status != "idle")] | map("\(.name) (\(.state // .status // "?")\(if .id then ", claude stop \(.id)" else "" end))") | join(", ")')
+  [ -z "$busy" ] || { log "another session holds $ROOT: $busy. Wait for it, or stop it"; return 1; }
   docker compose up -d --wait >/dev/null 2>&1 || { log "docker compose up failed: is Docker running?"; return 1; }
 }
 
@@ -176,10 +193,10 @@ while :; do
       notify "Phase done after $merged PRs: its digest is in $AUTO/"
       break ;;
     blocked)
-      notify "PR $((merged + 1)) can't merge on its own: ${reason:-see $STATUS}. Session '$label' stays open."
+      notify "PR $((merged + 1)) can't merge on its own: ${reason:-see $STATUS}. Session '$label' stays open until the next run."
       break ;;
     overdue)
-      notify "PR $((merged + 1)) ran past $MAX_HOURS_PER_PR h. Session '$label' stays open."
+      notify "PR $((merged + 1)) ran past $MAX_HOURS_PER_PR h. Session '$label' stays open until the next run."
       break ;;
     *)
       notify "Session '$label' ended without a status: see claude logs $id"
