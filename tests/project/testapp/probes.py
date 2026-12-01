@@ -26,6 +26,7 @@ from django.utils.decorators import sync_and_async_middleware
 from django.views.decorators.http import require_POST
 
 from tests import htmx
+from tests.project.testapp import services
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -51,6 +52,8 @@ class Plan:
     target: str | None = None
     # The `href` of an `<a class="probe-link">` inside the probe; None for no link.
     link: str | None = None
+    # The topic the probe refreshes on, so that probes can share one; None for its key.
+    topic: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -133,7 +136,8 @@ def _numbers(value: str) -> tuple[int, ...]:
 @require_POST
 def set_plan(request: HttpRequest, key: str) -> HttpResponse:
     """The probe `key`'s plan, from the form fields `statuses`, `delays` (comma-separated),
-    `children` (comma-separated keys), `button`, `target` and `link`; a field left out keeps its default."""
+    `children` (comma-separated keys), `button`, `target`, `link` and `topic`; a field left out
+    keeps its default."""
     data = request.POST
     new = Plan(
         statuses=_numbers(data["statuses"]) if "statuses" in data else Plan.statuses,
@@ -142,6 +146,7 @@ def set_plan(request: HttpRequest, key: str) -> HttpResponse:
         button=data.get("button"),
         target=data.get("target"),
         link=data.get("link"),
+        topic=data.get("topic"),
     )
     with _lock:
         _plans[key] = new
@@ -159,13 +164,22 @@ def post(request: HttpRequest) -> HttpResponse:
     return response
 
 
+@require_POST
+def publish(request: HttpRequest, topic: str) -> HttpResponse:
+    """Publishes a probe topic: a probe's key, or the `topic` its plan names."""
+    services.publish_probe(topic)
+    return HttpResponse("published")
+
+
 def page(request: HttpRequest) -> HttpResponse:
     """Probes in `#root` (`f`), in a table (`row`) and in a list (`item`), each repeatable;
     `body` sets `<body>`'s attributes (`inherit` or `boost`), and each `attr=<name>=<value>`
-    one more; `ext=response-targets` loads that extension, `link` adds an `<a id="link">`."""
+    one more; `ext=response-targets` loads that extension, `link` adds an `<a id="link">`, and
+    `client` loads the client: `head` after htmx, `first` before it."""
     context: dict[str, object] = {name: request.GET.getlist(name) for name in PAGE_LISTS}
     context["body"] = request.GET.get("body", "")
     context["attributes"] = [attribute.partition("=")[::2] for attribute in request.GET.getlist("attr")]
     context["extension"] = htmx.RESPONSE_TARGETS if request.GET.get("ext") == "response-targets" else ""
     context["link"] = request.GET.get("link", "")
+    context["client"] = request.GET.get("client", "")
     return render(request, "testapp/probe_page.html", context)

@@ -38,9 +38,10 @@ def pytest_itemcollected(item: pytest.Item) -> None:
 
 
 @pytest.fixture(scope="session")
-def live_url() -> Iterator[str]:
-    """The base URL of the test project under uvicorn, without a trailing slash."""
-    worker = Worker("live")
+def live_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """The base URL of the test project under uvicorn, without a trailing slash, on an SQLite
+    file: on `:memory:`, each request's database connection would find an empty database."""
+    worker = Worker("live", database=tmp_path_factory.mktemp("live") / "db.sqlite3")
     try:
         worker.start()
     except RuntimeError as error:

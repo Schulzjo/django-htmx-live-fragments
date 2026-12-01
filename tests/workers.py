@@ -49,10 +49,10 @@ HOST = os.environ.get("LF_TEST_WORKER_HOST", "127.0.0.1")
 class Worker:
     """One uvicorn process serving the test project; `url` is its base URL, without a trailing slash.
 
-    With no `backend`, it serves `MemoryBackend` on `:memory:`, as `live_url` does. With
-    `processes`, that many processes serve its one port, as `uvicorn --workers` does. Each
-    line of its stderr is kept in `logged` and written to this process's, so pytest shows
-    what it logged with the test that failed.
+    With no `backend`, it serves `MemoryBackend`, as `live_url` does, and with no `database`
+    on `:memory:`. With `processes`, that many processes serve its one port, as `uvicorn
+    --workers` does. Each line of its stderr is kept in `logged` and written to this
+    process's, so pytest shows what it logged with the test that failed.
     """
 
     def __init__(  # noqa: PLR0913

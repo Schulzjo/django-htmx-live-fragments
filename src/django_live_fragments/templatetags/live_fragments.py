@@ -1,4 +1,5 @@
-"""`{% live_fragment %}`: a fragment's first paint, seeded from the view's query.
+"""`{% live_fragment %}`, a fragment's first paint seeded from the view's query, and
+`{% live_fragments_js %}`, the client's script tag.
 
 See docs/spec/fragments.md#the-template-tags and docs/spec/fragments.md#seeding.
 """
@@ -10,9 +11,13 @@ from typing import TYPE_CHECKING
 
 from django import template
 from django.template.base import token_kwargs
+from django.templatetags.static import static
+from django.urls import reverse
 from django.utils import functional
+from django.utils.html import format_html
 from django.utils.safestring import SafeString
 
+from django_live_fragments import conf
 from django_live_fragments.fragments import fragment_class
 from django_live_fragments.fragments import key_is_well_formed
 from django_live_fragments.rendering import render_fragment
@@ -28,6 +33,17 @@ register = template.Library()
 
 # Neither subclasses the other, and neither defines __set__, so an instance value shadows both.
 CACHED_PROPERTIES = (functools.cached_property, functional.cached_property)
+
+
+@register.simple_tag
+def live_fragments_js() -> SafeString:
+    """`{% live_fragments_js %}`: the client's script tag, whose attributes are its whole configuration."""
+    return format_html(
+        '<script src="{}" defer data-lf-stream-url="{}" data-lf-heartbeat="{}"></script>',
+        static("live_fragments/client.js"),
+        reverse("django_live_fragments:stream"),
+        conf.live_settings().HEARTBEAT_SECONDS,
+    )
 
 
 @register.tag("live_fragment")

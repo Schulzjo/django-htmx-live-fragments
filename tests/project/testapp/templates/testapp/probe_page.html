@@ -1,6 +1,7 @@
 {% extends "testapp/base.html" %}{% load live_fragments static %}
 {% block title %}Probes{% endblock %}
-{% block head %}{% if extension %}<script src="{% static extension %}" defer></script>{% endif %}{% endblock %}
+{% block first %}{% if client == "first" %}{% live_fragments_js %}{% endif %}{% endblock %}
+{% block head %}{% if client == "head" %}{% live_fragments_js %}{% endif %}{% if extension %}<script src="{% static extension %}" defer></script>{% endif %}{% endblock %}
 {% block body_attributes %}{% if body == "inherit" %} hx-target="#main" hx-select="#nothing" hx-confirm="Sure?" hx-push-url="true"{% elif body == "boost" %} hx-boost="true"{% endif %}{% for name, value in attributes %} {{ name }}="{{ value }}"{% endfor %}{% endblock %}
 {% block body %}
 <div id="main">main</div>

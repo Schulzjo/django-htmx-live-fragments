@@ -352,7 +352,7 @@ async def test_subscribe_comes_before_both_reads() -> None:
 async def faulty_connect(
     monkeypatch: pytest.MonkeyPatch, delays: dict[str, float], raises: set[str]
 ) -> tuple[int, float, ConnectFaultBackend]:
-    """The status of a connect whose steps stall or raise, how long it took, and the backend."""
+    """The status of a connect whose steps stall or raise, how long the connect took, and the backend."""
     monkeypatch.setattr(conf, "CONNECT_TIMEOUT", 0.3)
     monkeypatch.setattr(ConnectFaultBackend, "delays", delays)
     monkeypatch.setattr(ConnectFaultBackend, "raises", frozenset(raises))
@@ -365,7 +365,11 @@ async def faulty_connect(
         with _marked_way_back(monkeypatch, backend):
             async with asyncio.timeout(5):
                 response = await AsyncClient().get(f"{URL}?f=cu.a&since={now_ms()}")
-        took = loop.time() - started
+        # From the first bus step until the connect returns with its 503. The way back to the
+        # test after that runs through an executor thread of its own, which a loaded runner
+        # can stall for a second.
+        marks = dict(backend.marks)
+        took = marks["connect returned"] - marks["subscribe started"]
         backend.marks.append(("response", loop.time()))
     if response.status_code == HTTPStatus.OK:
         await StreamReader(response).close()
