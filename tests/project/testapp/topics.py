@@ -1,3 +1,7 @@
+def board_topic(pk: int) -> str:
+    return f"board:{pk}"
+
+
 def note_topic(pk: int) -> str:
     return f"note:{pk}"
 
