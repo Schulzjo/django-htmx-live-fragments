@@ -288,13 +288,13 @@ def audit(page: Page) -> None:
     no fragment is left (docs/spec/client.md#subscribing), and never two refreshes of one ref in
     flight at once (docs/spec/client.md#refreshing). A refresh of a ref sends one request per
     wrapper of it, so a ref on the page twice has two at once. A change to the page's fragments
-    reaches the stream after the client's 50 ms debounce and a handover, so the count is given
-    that long to settle."""
+    reaches the stream after the client's 50 ms debounce and a handover, whose stream a loaded
+    runner can take seconds to open, so the count is given that long to settle."""
     with contextlib.suppress(PlaywrightTimeoutError):
         page.wait_for_function(
             """() => lf.openStreams()
               === (document.querySelector('[data-lf-fragment]:not([data-lf-gone])') ? 1 : 0)""",
-            timeout=PROMPT_MS,
+            timeout=SCRIPT_MS,
         )
     found = page.evaluate(
         """() => ({

@@ -228,17 +228,22 @@ def last_id_before(page: Page, index: int) -> int:
 
 
 def next_heartbeat(page: Page) -> int:
-    """Waits for the next heartbeat the page receives, and returns its id."""
-    count = page.evaluate("lf.streams.flatMap((s) => s.frames).length")
-    page.wait_for_function(
-        "(count) => lf.streams.flatMap((s) => s.frames).slice(count).some((f) => f.type === 'heartbeat')",
-        arg=count,
+    """Waits for the next heartbeat the page receives, and returns its id. A stream's first
+    frame doesn't count: its id is the connect's `since`, and `open`, on the headers, can come
+    before it."""
+    after = page.evaluate("performance.now()")
+    found = page.wait_for_function(
+        """(after) => {
+          for (const stream of lf.streams) {
+            const beat = stream.frames.find((f, i) => i > 0 && f.type === 'heartbeat' && f.at > after);
+            if (beat) return beat.id;
+          }
+          return null;
+        }""",
+        arg=after,
         timeout=SCRIPT_MS,
     )
-    found: str = page.evaluate(
-        "(count) => lf.streams.flatMap((s) => s.frames).slice(count).find((f) => f.type === 'heartbeat').id", count
-    )
-    return int(found)
+    return int(found.json_value())
 
 
 def render(page: Page, url: str) -> str:
