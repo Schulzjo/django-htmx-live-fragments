@@ -64,7 +64,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Installing a browser with its system packages can take five minutes, and Firefox runs the tier in about ten.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
