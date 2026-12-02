@@ -4,7 +4,7 @@ A probe is a fragment of the test project whose refresh view answers what its pl
 (`tests/project/testapp/probes.py`). `lf` records every XHR the page sends, with when it was
 sent and how it ended, so a test sees whether htmx issued a request and whether it was
 aborted; every EventSource the page creates (`lf.streams`), with the URL it was asked for,
-when it opened and closed, and each frame it received; and each delay a stream's listener
+when it was created, opened and closed, and each frame it received; and each delay a stream's listener
 asked `setTimeout` for while handling a frame (`lf.timers`). A test that sets
 `window.lfStreamUrl` in an init script of its own changes the URL a stream connects to.
 
@@ -15,11 +15,14 @@ request was sent, and a correct client looks like it had two in flight.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from typing import Any
 from urllib.parse import urlencode
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -90,7 +93,9 @@ PAGE_HELPERS = r"""
       const sent = window.lfStreamUrl ? window.lfStreamUrl(new URL(asked)) : asked;
       super(String(sent), init);
       sources.push(this);
-      const stream = {url: asked.pathname + asked.search, opened: null, closed: null, frames: []};
+      const stream = {
+        url: asked.pathname + asked.search, created: performance.now(), opened: null, closed: null, frames: [],
+      };
       streams.push(stream);
       this.addEventListener('open', () => { if (stream.opened === null) stream.opened = performance.now(); });
       for (const type of ['heartbeat', 'refresh', 'refresh-all', 'rotate', 'warning']) {
@@ -279,11 +284,27 @@ class Probes:
 
 
 def audit(page: Page) -> None:
-    """What every page with the client holds when it closes: exactly one stream open, and never
-    two refreshes of one ref in flight at once (docs/spec/client.md#refreshing). A refresh of a
-    ref sends one request per wrapper of it, so a ref on the page twice has two at once."""
-    found = page.evaluate("() => ({open: lf.openStreams(), mostInFlight: lf.mostInFlight()})")
-    assert found["open"] == 1, f"{found['open']} streams open"
+    """What every page with the client holds when it closes: exactly one stream open, none once
+    no fragment is left (docs/spec/client.md#subscribing), and never two refreshes of one ref in
+    flight at once (docs/spec/client.md#refreshing). A refresh of a ref sends one request per
+    wrapper of it, so a ref on the page twice has two at once. A change to the page's fragments
+    reaches the stream after the client's 50 ms debounce and a handover, whose stream a loaded
+    runner can take seconds to open, so the count is given that long to settle."""
+    with contextlib.suppress(PlaywrightTimeoutError):
+        page.wait_for_function(
+            """() => lf.openStreams()
+              === (document.querySelector('[data-lf-fragment]:not([data-lf-gone])') ? 1 : 0)""",
+            timeout=SCRIPT_MS,
+        )
+    found = page.evaluate(
+        """() => ({
+          open: lf.openStreams(),
+          fragments: document.querySelectorAll('[data-lf-fragment]:not([data-lf-gone])').length,
+          mostInFlight: lf.mostInFlight(),
+        })"""
+    )
+    expected = 1 if found["fragments"] else 0
+    assert found["open"] == expected, f"{found['open']} streams open, with {found['fragments']} fragments"
     over = {url: most for url, most in found["mostInFlight"].items() if most["inFlight"] > max(most["wrappers"], 1)}
     assert over == {}
 

@@ -1,14 +1,15 @@
 """Serves the test project with uvicorn: `python -m tests.browser.serve`, started by `tests/workers.py`.
 
 With no arguments it serves `MemoryBackend` on `:memory:`. `--backend`, `--backend-url` and
-`--settings` (more keys, as JSON) set `LIVE_FRAGMENTS`, `--liveness-interval` the module
-constant `LIVENESS_INTERVAL`, and `--database` an SQLite file, migrated before serving, that
-several servers can share. `--workers` serves one socket from that many processes, as
-`uvicorn --workers` does, and `--host` is the address bound. The server binds a port of its
-own choosing and prints it once it accepts connections (with `--workers`, once every
-process does), so no other process can take the port between choosing and binding. It
-exits when its stdin closes, which is when the pytest process that started it is gone,
-however that ended, and each of its worker processes exits when it is gone.
+`--settings` (more keys, as JSON) set `LIVE_FRAGMENTS`, `--liveness-interval` and
+`--last-published-ttl` the module constants `LIVENESS_INTERVAL` and `LAST_PUBLISHED_TTL`,
+and `--database` an SQLite file, migrated before serving, that several servers can share.
+`--workers` serves one socket from that many processes, as `uvicorn --workers` does, and
+`--host` is the address bound. The server binds a port of its own choosing and prints it
+once it accepts connections (with `--workers`, once every process does), so no other
+process can take the port between choosing and binding. It exits when its stdin closes,
+which is when the pytest process that started it is gone, however that ended, and each of
+its worker processes exits when it is gone.
 """
 
 import argparse
@@ -32,6 +33,7 @@ GRACEFUL_SHUTDOWN_SECONDS = 5
 READY_SECONDS = 60
 # How the process that parses the arguments tells the processes that serve.
 LIVENESS_VARIABLE = "LF_TEST_LIVENESS_INTERVAL"
+TTL_VARIABLE = "LF_TEST_LAST_PUBLISHED_TTL"
 SERVER_VARIABLE = "LF_TEST_SERVER_PID"
 ORPHAN_POLL_SECONDS = 0.5
 
@@ -62,6 +64,9 @@ def application() -> object:
     interval = os.environ.get(LIVENESS_VARIABLE)
     if interval is not None:
         conf.LIVENESS_INTERVAL = float(interval)
+    ttl = os.environ.get(TTL_VARIABLE)
+    if ttl is not None:
+        conf.LAST_PUBLISHED_TTL = float(ttl)
     server = int(os.environ[SERVER_VARIABLE])
     if server != os.getpid():
         threading.Thread(target=_exit_when_orphaned, args=(server,), daemon=True).start()
@@ -100,6 +105,8 @@ def _configure(arguments: argparse.Namespace) -> None:
         os.environ["LF_TEST_DATABASE"] = arguments.database
     if arguments.liveness_interval is not None:
         os.environ[LIVENESS_VARIABLE] = str(arguments.liveness_interval)
+    if arguments.last_published_ttl is not None:
+        os.environ[TTL_VARIABLE] = str(arguments.last_published_ttl)
 
 
 def main() -> None:
@@ -108,6 +115,7 @@ def main() -> None:
     parser.add_argument("--backend-url", help="LIVE_FRAGMENTS['BACKEND_URL']")
     parser.add_argument("--settings", help="more LIVE_FRAGMENTS keys, as a JSON object")
     parser.add_argument("--liveness-interval", type=float, help="the module constant LIVENESS_INTERVAL, in seconds")
+    parser.add_argument("--last-published-ttl", type=float, help="the module constant LAST_PUBLISHED_TTL, in seconds")
     parser.add_argument("--database", help="an SQLite file for the default database, migrated before serving")
     parser.add_argument("--workers", type=int, default=1, help="processes serving the one socket")
     parser.add_argument("--host", default="127.0.0.1", help="the address bound")

@@ -155,13 +155,20 @@ class Worker:
             connection.close()
 
 
-def serve_options(settings: dict[str, object] | None = None, liveness_interval: float | None = None) -> list[str]:
-    """More arguments of `serve.py`: keys added to `LIVE_FRAGMENTS`, and the worker's `LIVENESS_INTERVAL`."""
+def serve_options(
+    settings: dict[str, object] | None = None,
+    liveness_interval: float | None = None,
+    last_published_ttl: float | None = None,
+) -> list[str]:
+    """More arguments of `serve.py`: keys added to `LIVE_FRAGMENTS`, and the worker's
+    `LIVENESS_INTERVAL` and `LAST_PUBLISHED_TTL`."""
     options = []
     if settings:
         options += ["--settings", json.dumps(settings)]
     if liveness_interval is not None:
         options += ["--liveness-interval", str(liveness_interval)]
+    if last_published_ttl is not None:
+        options += ["--last-published-ttl", str(last_published_ttl)]
     return options
 
 

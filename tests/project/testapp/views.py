@@ -59,6 +59,13 @@ def create_note(request: HttpRequest) -> HttpResponse:
 
 
 @require_POST
+def delete_note(request: HttpRequest, pk: int) -> HttpResponse:
+    """Deletes the note without publishing, as a write that skips `refresh()` would."""
+    get_object_or_404(Note, pk=pk).delete()
+    return HttpResponse("deleted")
+
+
+@require_POST
 def burst_note(request: HttpRequest, pk: int) -> HttpResponse:
     """`count` renames of the note, each published, spread over `over` ms (`services.burst_note`)."""
     services.burst_note(get_object_or_404(Note, pk=pk), int(request.POST["count"]), int(request.POST["over"]))
@@ -79,6 +86,14 @@ def create_room(request: HttpRequest) -> HttpResponse:
     room = Room.objects.create(name=request.POST["name"])
     room.members.set(User.objects.filter(username__in=request.POST["members"].split(",")))
     return HttpResponse(str(room.pk), status=HTTPStatus.CREATED)
+
+
+@require_POST
+def set_members(request: HttpRequest, pk: int) -> HttpResponse:
+    """Makes the users `members` names (comma-separated) the room's members, without publishing."""
+    room = get_object_or_404(Room, pk=pk)
+    room.members.set(User.objects.filter(username__in=request.POST["members"].split(",")))
+    return HttpResponse("set")
 
 
 @require_POST

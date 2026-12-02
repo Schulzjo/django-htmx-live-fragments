@@ -17,6 +17,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("live/", views.live_page),
     path("notes/", views.create_note),
     path("notes/<int:pk>/burst/", views.burst_note),
+    path("notes/<int:pk>/delete/", views.delete_note),
     path("users/<str:username>/login/", views.log_in),
     path("users/<str:username>/sales-permission/", views.set_sales_permission),
     path("probes/", probes.page),
@@ -28,6 +29,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("sales/<str:report>/", views.record_sale),
     path("rooms/<int:pk>/", views.room_page),
     path("rooms/<int:pk>/rename/", views.rename_room),
+    path("rooms/<int:pk>/members/", views.set_members),
     path("rooms/<int:pk>/unscoped/", views.room_page_unscoped),
     # uvicorn serves no static files, and staticfiles_urlpatterns() is empty unless DEBUG.
     re_path(r"^static/(?P<path>.*)$", serve, {"insecure": True}),
