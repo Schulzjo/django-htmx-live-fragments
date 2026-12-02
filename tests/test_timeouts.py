@@ -8,6 +8,8 @@ PLUGINS = ("-p", "pytest_timeout", "-p", "tests.timeouts", "-p", "no:cacheprovid
 ROOT = Path(__file__).parent.parent
 # AGENTS.md's *Writing tests* names this limit.
 SUITE_TIMEOUT = 30
+# Seconds the teardown in the inner run hangs for: far past its limit and grace.
+HELD = 60
 
 
 @pytest.fixture(autouse=True)
@@ -19,9 +21,9 @@ def _only_the_plugins_under_test(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _run(pytester: pytest.Pytester, body: str) -> pytest.RunResult:
-    pytester.makeini("[pytest]\ntimeout = 0.6\n")
+    pytester.makeini("[pytest]\ntimeout = 0.6\nhang_grace = 1\n")
     pytester.makepyfile(f"import time\n\nimport pytest\n\n\n{body}")
-    return pytester.runpytest_subprocess(*PLUGINS)
+    return pytester.runpytest_subprocess(*PLUGINS, timeout=30)
 
 
 def test_the_suite_has_a_timeout(pytestconfig: pytest.Config) -> None:
@@ -41,6 +43,32 @@ def test_a_test_past_a_third_of_its_timeout_is_named(pytester: pytest.Pytester) 
     result.assert_outcomes(passed=2)
     result.stdout.fnmatch_lines(["*close to the timeout*", "*s of 0.6s  test_a_test_past_a_third*::test_slow"])
     assert "::test_fast" not in result.stdout.str()
+
+
+def test_a_teardown_that_hangs_past_the_timeout_ends_the_run(pytester: pytest.Pytester) -> None:
+    # The alarm fires once, in the test: the teardown that hangs after it would hold the run
+    # for good, as a Playwright call on a page that never answers does.
+    body = (
+        f"@pytest.fixture\ndef held():\n    yield\n    time.sleep({HELD})\n\n\n"
+        "def test_hangs(held):\n    time.sleep(5)\n\n\n"
+        "def test_after():\n    pass\n"
+    )
+
+    result = _run(pytester, body)
+
+    assert result.ret != 0
+    assert result.duration < HELD / 4
+    result.stderr.fnmatch_lines(["Timeout (*)!", "Thread 0x* (most recent call first):", "*File *, line * in held"])
+    assert "test_after" not in result.stdout.str()
+
+
+def test_the_backstop_is_off_once_a_test_is_done(pytester: pytest.Pytester) -> None:
+    # Each test sets it again: a run of tests that pass, longer than one limit and its grace.
+    body = "\n\n".join(f"def test_{n}():\n    time.sleep(0.3)\n" for n in range(8))
+
+    result = _run(pytester, body)
+
+    result.assert_outcomes(passed=8)
 
 
 def test_a_test_with_its_own_limit_is_not_named(pytester: pytest.Pytester) -> None:

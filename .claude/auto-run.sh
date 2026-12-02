@@ -17,7 +17,8 @@ ACROSS_PHASES=0
 POLL=${AUTO_RUN_POLL:-60}            # seconds between looks at the session
 LIMIT_WAIT=${AUTO_RUN_LIMIT_WAIT:-900}     # seconds to wait at a usage limit when its reset time can't be read
 MAX_RESUMES=30     # usage-limit resumes per PR, about 7 h at LIMIT_WAIT
-MAX_HOURS_PER_PR=10
+MAX_HOURS_PER_PR=5   # working time, the waits for a usage limit's reset not counted; a PR takes about 2 h
+STALL_MINUTES=${AUTO_RUN_STALL:-45}   # no transcript write for this long: tell the maintainer (CI's wait is the longest, about 30 min)
 
 die() { echo "auto-run: $*" >&2; exit 1; }
 
@@ -62,6 +63,13 @@ notify() {
 agent() { claude agents --json 2>/dev/null | jq -r --arg id "$1" ".[] | select(.id == \$id) | .$2" ; }
 outcome() { [ -f "$STATUS" ] && jq -r '.outcome // empty' "$STATUS" 2>/dev/null || true; }
 plain_logs() { claude logs "$1" 2>/dev/null | sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' | tail -c 20000; }
+
+# When session $1 or one of its subagents last wrote to its transcript, in epoch seconds.
+# `claude logs` can't tell: it redraws the status line while the session only waits.
+TRANSCRIPTS="$HOME/.claude/projects/$(sed 's/[^A-Za-z0-9-]/-/g' <<<"$ROOT")"
+last_write() {
+  find "$TRANSCRIPTS/$1.jsonl" "$TRANSCRIPTS/$1" -type f -exec stat -f %m {} + 2>/dev/null | sort -n | tail -1
+}
 
 # Seconds until the reset a usage-limit message names ("resets 5:40pm"), or LIMIT_WAIT.
 seconds_to_reset() {
@@ -151,7 +159,7 @@ while :; do
   id=$(start_session "/impl-pr auto" "$label") || { notify "Could not start a session: see $LOG"; exit 1; }
   sid=$(agent "$id" sessionId)
   log "started $id ($label), session $sid"
-  started=$(date +%s); resumes=0; held_told=""
+  started=$(date +%s); resumes=0; held_told=""; stall_told=""
 
   while :; do
     sleep "$POLL"
@@ -169,6 +177,19 @@ while :; do
       out="overdue"; break
     fi
     state=$(agent "$id" state)
+    if [ "$state" = working ]; then
+      # A command that hangs, a test of the reviewer's say, holds the session with nothing
+      # to show for it: no limit inside it ends the wait.
+      written=$(last_write "$sid")
+      if [ -n "$written" ] && [ $(( $(date +%s) - written )) -gt $(( STALL_MINUTES * 60 )) ]; then
+        if [ -z "$stall_told" ]; then
+          notify "PR $((merged + 1)): session '$label' has written nothing for $STALL_MINUTES min and may hang. See claude logs $id"
+          stall_told=1
+        fi
+      else
+        stall_told=""
+      fi
+    fi
     [ -z "$state" ] || [ "$state" = done ] || continue
 
     # The session's turn ended without a final status: a usage limit, or it stopped.
@@ -179,6 +200,7 @@ while :; do
       wait_s=$(seconds_to_reset "$text")
       log "usage limit: waiting $((wait_s / 60)) min, then resuming $sid"
       sleep "$wait_s"
+      started=$((started + wait_s))
       # Resuming a session that is still listed starts a copy beside it: wait until it's gone.
       claude stop "$id" >/dev/null 2>&1 || true
       for _ in $(seq 30); do [ -z "$(agent "$id" state)" ] && break; sleep 2; done
