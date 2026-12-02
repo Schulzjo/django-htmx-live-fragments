@@ -260,6 +260,9 @@
   // A refused stream's reopen comes after a random 1 to 10 s, doubled per consecutive refusal up to 60 s.
   const REOPEN_FIRST = [1000, 10_000];
   const REOPEN_CAP = 60_000;
+  // An open stream on which nothing has arrived, or a connect that hasn't opened, for twice the
+  // heartbeat is replaced at once: EventSource has no idle timeout and no connect timeout.
+  const SILENT_LIMIT = 2 * Number(config.lfHeartbeat) * 1000;
 
   // The stream the page relies on, and the new half of a handover until its `open`.
   let current = null;
@@ -302,14 +305,18 @@
     const covers = mine.map((el) => [refOf(el), tokenOf(el)]);
     const subscribed = new Set(mine);
     const outs = els.filter((el) => !subscribed.has(el)).map(tokenOf);
-    const stream = { es: new EventSource(url), refs: kept, since, covers, outs, opened: false };
+    const stream = { es: new EventSource(url), refs: kept, since, covers, outs, opened: false, heard: 0, watch: null };
     const es = stream.es;
+    listen(stream);
     es.addEventListener("open", () => onOpen(stream));
     es.addEventListener("error", () => onError(stream));
     for (const type of ["heartbeat", "refresh", "refresh-all", "rotate"]) {
       es.addEventListener(type, (event) => {
         lastId = Number(event.lastEventId);
       });
+    }
+    for (const type of ["open", "heartbeat", "refresh", "refresh-all", "rotate", "warning"]) {
+      es.addEventListener(type, () => listen(stream));
     }
     es.addEventListener("refresh", (event) => {
       const at = ++moment;
@@ -343,6 +350,38 @@
     return stream;
   }
 
+  // The limit counts again from now. One timer per stream, which re-arms for what is left
+  // when it fires, so no frame sets a timer.
+  function listen(stream) {
+    stream.heard = performance.now();
+    if (stream.watch !== null) return;
+    const check = () => {
+      const left = stream.heard + SILENT_LIMIT - performance.now();
+      stream.watch = left > 0 ? setTimeout(check, left) : null;
+      if (left <= 0) onSilent(stream);
+    };
+    stream.watch = setTimeout(check, SILENT_LIMIT);
+  }
+
+  function close(stream) {
+    stream.es.close();
+    clearTimeout(stream.watch);
+    stream.watch = null;
+  }
+
+  // Closed and replaced at once, with the `since` its elements call for now: the new half of a
+  // handover by another, the old half staying open meanwhile; the page's stream by a new one.
+  function onSilent(stream) {
+    if (stream.es.readyState === EventSource.CLOSED) return;
+    close(stream);
+    if (stream === pending) {
+      pending = connect();
+      if (pending === null) closeAll();
+    } else if (stream === current) {
+      open();
+    }
+  }
+
   function onOpen(stream) {
     refusals = 0;
     // EventSource's own reconnect opens it again; its retry resumes from its own last id.
@@ -357,7 +396,7 @@
     const old = current;
     current = stream;
     pending = null;
-    if (old !== null) old.es.close();
+    if (old !== null) close(old);
     if (asked) {
       asked = false;
       const now = plan();
@@ -369,11 +408,17 @@
   // but a 200 (`CLOSED`), so the client reopens that one. It reports a page navigating away the
   // same way, before `pagehide`: the reopen waits in a timer, which `pagehide` cancels.
   function onError(stream) {
-    if (stream.es.readyState !== EventSource.CLOSED) return;
+    // A retry's request goes out after the `retry:` delay, and nothing more is fired until `open`.
+    if (stream.es.readyState !== EventSource.CLOSED) {
+      listen(stream);
+      return;
+    }
+    clearTimeout(stream.watch);
+    stream.watch = null;
     if (stream === pending) {
       // The old stream's native retry would open a second stream next to the reopen. The
       // refused one takes its place, so the set compares to the refs the reopen will carry.
-      if (current !== null) current.es.close();
+      if (current !== null) close(current);
       current = stream;
       pending = null;
       asked = false;
@@ -411,7 +456,7 @@
   }
 
   function closeAll() {
-    for (const stream of [pending, current]) if (stream !== null) stream.es.close();
+    for (const stream of [pending, current]) if (stream !== null) close(stream);
     pending = current = null;
     asked = false;
     clearTimeout(reopen);

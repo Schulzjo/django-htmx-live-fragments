@@ -29,6 +29,9 @@ from tests.browser.probes import until_ended
 from tests.browser.probes import until_sent
 from tests.browser.probes import watch
 from tests.browser.probes import watched
+from tests.browser.streams import LONG_HEARTBEAT_SECONDS
+from tests.browser.streams import heartbeat
+from tests.browser.streams import served
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -95,6 +98,23 @@ def audited() -> Iterator[list[Page]]:
 def probes(page: Page, live_url: str, audited: list[Page]) -> Probes:
     audited.append(page)
     probes = Probes(page, live_url)
+    page.add_init_script(RECORD)
+    return probes
+
+
+@pytest.fixture(scope="module")
+def steady(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """A worker whose heartbeat outlasts what a test holds, or runs on Playwright's clock."""
+    with served(
+        tmp_path_factory.mktemp("steady"), "steady", heartbeat(HEARTBEAT_SECONDS=LONG_HEARTBEAT_SECONDS)
+    ) as url:
+        yield url
+
+
+@pytest.fixture
+def steady_probes(page: Page, steady: str, audited: list[Page]) -> Probes:
+    audited.append(page)
+    probes = Probes(page, steady)
     page.add_init_script(RECORD)
     return probes
 
@@ -211,7 +231,9 @@ def retry_interval(page: Page, key: str, count: int, delay: int) -> float:
 @pytest.mark.required("gone")
 @pytest.mark.parametrize("end", ["low", "high"])
 @pytest.mark.timeout(90)
-def test_a_500_marks_stale_and_retries_at_growing_intervals(probes: Probes, end: str) -> None:
+def test_a_500_marks_stale_and_retries_at_growing_intervals(steady_probes: Probes, end: str) -> None:
+    # Several minutes on Playwright's clock, through which no heartbeat arrives.
+    probes = steady_probes
     failures = 7
     first = FIRST_RETRY_MS[end]
     delays = [min(first * 2**n, RETRY_CAP_MS) for n in range(failures)]

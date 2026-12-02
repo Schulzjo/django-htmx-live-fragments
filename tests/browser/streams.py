@@ -32,6 +32,10 @@ if TYPE_CHECKING:
 STREAM_PATH = "/_live/stream/"
 # A heartbeat every second: an id passes a render within one (wire-format.md#time).
 HEARTBEAT_SECONDS = 1
+# For a test that holds a connect, or runs Playwright's clock, past twice `HEARTBEAT_SECONDS`
+# with no heartbeat let through: the client replaces a stream silent for twice its heartbeat
+# (client.md#reconnecting), here only after 10 minutes.
+LONG_HEARTBEAT_SECONDS = 300
 
 # Renders a fragment through the refresh view (`render`), and inserts it as an app's own JS
 # would (`insert`), its `data-lf-at` and those nested in it set to `at` if given.
