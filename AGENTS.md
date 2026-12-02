@@ -251,7 +251,9 @@ in good faith, such as a check dropped, a step moved or a value read from the wr
 - **Every test has 30 seconds** (pytest-timeout, `pyproject.toml`). A test that waits on
   purpose, like one of the client's 30 s timer, sets its own `@pytest.mark.timeout(n)`;
   any other test past a third of its limit is named at the end of the run
-  (`tests/timeouts.py`), and CI prints the ten slowest of each job.
+  (`tests/timeouts.py`), and CI prints the ten slowest of each job. A test still running a
+  minute past its limit, such as a teardown that hangs after the timeout failed the test,
+  ends the run with every thread's stack.
 - **mutmut** mutates the modules in `[tool.mutmut]`'s `only_mutate`. It skips decorated
   functions, module-level constants (the regexes) and the exception types in `except`;
   mutants for those are written by hand. `process_isolation = "forkserver"` is needed on

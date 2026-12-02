@@ -59,7 +59,8 @@ these differences:
   at the phase's end.
 - **CI must finish.** Wait until every check has a result. A failing check is fixed on the
   branch as section 7 says, and pushed; still failing after two such pushes, the run is
-  `blocked`. Checks that don't start, a billing or runner notice, or every check failing
+  `blocked`. A flake is rerun only as section 7 allows, and its "Known flake" line goes
+  under the PR's heading in `decisions.md`. Checks that don't start, a billing or runner notice, or every check failing
   within seconds: `blocked` at once, with what GitHub says.
 - **The merge gate:** all of these, checked by commands, not judged.
   1. Every check of `gh pr checks <n>` passes, on the commit pushed last
@@ -86,7 +87,7 @@ these differences:
 - **At `phase-done`,** also write `.plans/auto/phase-<n>-digest.md`, for the maintainer's
   review of the phase: each PR of the phase with its number, title and size; the spec
   edits; the phase's lines of `decisions.md`; the review findings left unfixed; the
-  unreviewed fixes, each with its PR and the lines to read. At most
+  unreviewed fixes, each with its PR and the lines to read; the known flakes still open. At most
   two screens, with links rather than copies.
 
 ## 1. Find the PR and read what it builds
@@ -205,7 +206,10 @@ Implement until the planned tests pass, and nothing beyond the plan. While doing
 
 ## 5. The checks
 
-In this order, all of them, and fix until they pass:
+In this order, all of them, and fix until they pass. Every test run, a scratch test or a
+copy of the repo included, has a hard limit: `timeout -k 10 <seconds> <command>`, about
+twice its usual length (40 minutes for the whole bus tier). A run that hits it hangs:
+find where before running it again.
 
 1. `uv run ruff check . --fix`, `uv run ruff check .`, `uv run ruff format .`,
    `uv run mypy`.
@@ -286,7 +290,14 @@ branch has none either. Open it against
 `initial-implementation` with the description's title and the rest as its body (`gh pr
 create --base initial-implementation --title … --body-file …`), and wait until every check
 has a result (`gh pr checks --watch`). A failing check is fixed on the branch, section 5
-rerun, and pushed; if it still fails, say so in the report. A fix that adds or changes a
+rerun, and pushed; if it still fails, say so in the report. Only a flake may be rerun
+instead (`gh run rerun <id> --failed`), once: a test that fails without the PR's change
+too (on `initial-implementation`, or before the change in its own history), named in the
+PR description's *Notes* and the report as "Known flake: <test>, <engines>, <how often>,
+<what fails>". A failure that shows a guarantee broken, a rule of AGENTS.md or an
+invariant of `docs/spec/acceptance.md` (two streams open on one page, a response without
+the wrapper), is never a flake to rerun, however rarely it shows: it is fixed, or it is the
+report's first line and, in auto mode, the run is `blocked`. A fix that adds or changes a
 test is a test written to turn CI green, so before its push a new `reviewer` subagent
 reviews that fix's diff as section 6's second pass does, and its findings are handled
 the same way. CI that didn't run (checks

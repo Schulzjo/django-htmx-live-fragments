@@ -59,6 +59,13 @@ Run the bus tests in the foreground only, one file or test at a time, and leave 
 running when you report: they flush the servers the session that started you also runs
 its own bus tests against.
 
+Give every test run of your own a hard limit, a copy of the repo and a test you wrote to
+probe the change included: `timeout -k 10 900 <command>` (15 minutes; a run of one browser
+file takes about one). Nothing else wakes you while a run hangs, and the session that
+started you waits for your report: a Playwright call on a page that never answers held one
+review for seven hours. A run that hits the limit is a finding to report, with the test it
+hung in. Don't start it again.
+
 ## Report
 
 **Summary:** two or three sentences.
