@@ -855,3 +855,27 @@ def test_handover(audited: Page, origin: Worker) -> None:
     assert refs_of(found[1]) == [f"testapp.note:{old}", f"testapp.note:{new}"]
     assert (note_text(audited, old), note_text(audited, new)) == (old_title, new_title)
     assert_handed_over(streams(audited)[0], streams(audited)[1])
+
+
+# The audit itself.
+
+
+def test_the_audit_reads_the_streams_once_a_change_s_handover_is_done(page: Page, live_url: str) -> None:
+    # A fragment removed just before the audit: the client's handover is still in its 50 ms
+    # debounce, then the old stream stays open next to the new one until that one opens.
+    # Read in either moment, the count says 1 too early or 2.
+    page.add_init_script(HELPERS)
+    Probes(page, live_url)
+    gone, kept = new_note(page, live_url), new_note(page, live_url)
+    page.goto(f"{live_url}/live/?note={gone}&note={kept}")
+    opened(page, 1)
+
+    page.evaluate('(pk) => document.querySelector(`[data-lf-key="${pk}"]`).remove()', gone)
+    audit(page)
+
+    found = streams(page)
+    assert [refs_of(stream) for stream in found] == [
+        [f"testapp.note:{gone}", f"testapp.note:{kept}"],
+        [f"testapp.note:{kept}"],
+    ]
+    assert_handed_over(found[0], found[1])
