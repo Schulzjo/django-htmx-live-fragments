@@ -257,11 +257,18 @@
     true,
   );
 
+  // A refused stream's reopen comes after a random 1 to 10 s, doubled per consecutive refusal up to 60 s.
+  const REOPEN_FIRST = [1000, 10_000];
+  const REOPEN_CAP = 60_000;
+
   // The stream the page relies on, and the new half of a handover until its `open`.
   let current = null;
   let pending = null;
   // A handover asked for while `pending` connects runs, if still needed, once that opens.
   let asked = false;
+  // The reopen of a refused stream, and the refusals since a stream last opened.
+  let reopen = null;
+  let refusals = 0;
 
   // The server subscribes the first `refCap` refs of a URL: learned from a stream's warning of
   // refs dropped over its cap, and every ref until one comes.
@@ -298,6 +305,7 @@
     const stream = { es: new EventSource(url), refs: kept, since, covers, outs, opened: false };
     const es = stream.es;
     es.addEventListener("open", () => onOpen(stream));
+    es.addEventListener("error", () => onError(stream));
     for (const type of ["heartbeat", "refresh", "refresh-all", "rotate"]) {
       es.addEventListener(type, (event) => {
         lastId = Number(event.lastEventId);
@@ -336,6 +344,7 @@
   }
 
   function onOpen(stream) {
+    refusals = 0;
     // EventSource's own reconnect opens it again; its retry resumes from its own last id.
     if (stream.opened) return;
     stream.opened = true;
@@ -354,6 +363,30 @@
       const now = plan();
       if (!sameRefs(now.kept, stream.refs) || now.mine.some(isNew)) handover();
     }
+  }
+
+  // EventSource retries a stream that ended (`CONNECTING`), never one answered with anything
+  // but a 200 (`CLOSED`), so the client reopens that one. It reports a page navigating away the
+  // same way, before `pagehide`: the reopen waits in a timer, which `pagehide` cancels.
+  function onError(stream) {
+    if (stream.es.readyState !== EventSource.CLOSED) return;
+    if (stream === pending) {
+      // The old stream's native retry would open a second stream next to the reopen. The
+      // refused one takes its place, so the set compares to the refs the reopen will carry.
+      if (current !== null) current.es.close();
+      current = stream;
+      pending = null;
+      asked = false;
+    } else if (stream !== current || pending !== null) {
+      return;
+    }
+    clearTimeout(reopen);
+    const delay = Math.min(random(...REOPEN_FIRST) * 2 ** refusals, REOPEN_CAP);
+    refusals += 1;
+    reopen = setTimeout(() => {
+      reopen = null;
+      open();
+    }, delay);
   }
 
   // One EventSource per page: opening does nothing while one is open or opening, or handing over.
@@ -381,6 +414,8 @@
     for (const stream of [pending, current]) if (stream !== null) stream.es.close();
     pending = current = null;
     asked = false;
+    clearTimeout(reopen);
+    reopen = null;
   }
 
   // The same refs in another order are the same set.
@@ -414,6 +449,12 @@
       clearTimeout(debounce);
       debounce = setTimeout(onDomChange, 50);
     }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-lf-gone"] });
+    // A page that leaves, or enters the back/forward cache, closes its stream; one that comes
+    // back from the cache has none, and no DOM change to announce it.
+    window.addEventListener("pagehide", closeAll);
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) open();
+    });
     open();
   }
 
