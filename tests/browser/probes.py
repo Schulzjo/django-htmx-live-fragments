@@ -16,7 +16,6 @@ request was sent, and a correct client looks like it had two in flight.
 
 from __future__ import annotations
 
-import contextlib
 import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -43,6 +42,9 @@ PROMPT_MS = 3000
 HELD_MS = 5000
 # The client's timer, after which it ends a refresh's wait itself (client.md#refreshing).
 TIMER_MS = 30_000
+# Five times the client's 50 ms debounce of a change to the page's fragments: by then a
+# handover it asks for has made its new stream, even with the page's timers running late.
+SETTLED_MS = 250
 
 # Added before any script of the page, so it sees every XHR htmx sends.
 PAGE_HELPERS = r"""
@@ -74,6 +76,12 @@ PAGE_HELPERS = r"""
     const match = /^\/_live\/f\/[^/]+\/([^/]+)\/$/.exec(request.url);
     return request.method === 'GET' && match ? match[1] : null;
   };
+  // When the page last changed as the client's MutationObserver sees it, for `audit`. The
+  // document itself is observed: an init script runs before there is a body.
+  let changed = 0;
+  new MutationObserver(() => { changed = performance.now(); }).observe(document, {
+    childList: true, subtree: true, attributes: true, attributeFilter: ['data-lf-gone'],
+  });
   const streams = [];
   // Every EventSource the page created, for `lf.openStreams()`.
   const sources = [];
@@ -134,6 +142,7 @@ PAGE_HELPERS = r"""
     refreshesOf: (key) => requests.filter((request) => keyOf(request) === key),
     posts: () => requests.filter((request) => request.method === 'POST'),
     openStreams: () => sources.filter((source) => source.readyState !== EventSource.CLOSED).length,
+    sinceChange: () => performance.now() - changed,
     // The most refresh-view requests of one URL, so of one ref, in flight at once, by URL,
     // and the most wrappers of that URL on the page when one of them was sent.
     mostInFlight: () => {
@@ -295,20 +304,24 @@ def audit(page: Page) -> None:
     flight at once (docs/spec/client.md#refreshing). A refresh of a ref sends one request per
     wrapper of it, so a ref on the page twice has two at once. A change to the page's fragments
     reaches the stream after the client's 50 ms debounce and a handover, whose stream a loaded
-    runner can take seconds to open, so the count is given that long to settle."""
-    with contextlib.suppress(PlaywrightTimeoutError):
-        page.wait_for_function(
-            """() => lf.openStreams()
-              === (document.querySelector('[data-lf-fragment]:not([data-lf-gone])') ? 1 : 0)""",
-            timeout=SCRIPT_MS,
-        )
-    found = page.evaluate(
-        """() => ({
-          open: lf.openStreams(),
-          fragments: document.querySelectorAll('[data-lf-fragment]:not([data-lf-gone])').length,
-          mostInFlight: lf.mostInFlight(),
-        })"""
-    )
+    runner can take seconds to open, so the count is given that long to settle.
+
+    The count is read once the page has gone `SETTLED_MS` without a change, in the same read
+    that checks it: a change just before would still be in the debounce, and a handover it
+    asks for keeps the old stream open next to the new one until that one opens."""
+    state = """(settled) => {
+      const found = {
+        open: lf.openStreams(),
+        fragments: document.querySelectorAll('[data-lf-fragment]:not([data-lf-gone])').length,
+        mostInFlight: lf.mostInFlight(),
+      };
+      if (settled === null) return found;
+      return lf.sinceChange() >= settled && found.open === (found.fragments ? 1 : 0) && found;
+    }"""
+    try:
+        found = page.wait_for_function(state, arg=SETTLED_MS, timeout=SCRIPT_MS).json_value()
+    except PlaywrightTimeoutError:
+        found = page.evaluate(state, None)
     expected = 1 if found["fragments"] else 0
     assert found["open"] == expected, f"{found['open']} streams open, with {found['fragments']} fragments"
     over = {url: most for url, most in found["mostInFlight"].items() if most["inFlight"] > max(most["wrappers"], 1)}
