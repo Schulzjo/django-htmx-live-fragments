@@ -4,7 +4,8 @@ A probe is a fragment of the test project whose refresh view answers what its pl
 (`tests/project/testapp/probes.py`). `lf` records every XHR the page sends, with when it was
 sent and how it ended, so a test sees whether htmx issued a request and whether it was
 aborted; every EventSource the page creates (`lf.streams`), with the URL it was asked for,
-when it was created, opened and closed, and each frame it received; and each delay a stream's listener
+when it was created, opened, closed by the page and refused (an `error` that left it `CLOSED`),
+and each frame it received; and each delay a stream's listener
 asked `setTimeout` for while handling a frame (`lf.timers`). A test that sets
 `window.lfStreamUrl` in an init script of its own changes the URL a stream connects to.
 
@@ -94,10 +95,15 @@ PAGE_HELPERS = r"""
       super(String(sent), init);
       sources.push(this);
       const stream = {
-        url: asked.pathname + asked.search, created: performance.now(), opened: null, closed: null, frames: [],
+        url: asked.pathname + asked.search, created: performance.now(), opened: null, closed: null, refused: null,
+        frames: [],
       };
       streams.push(stream);
       this.addEventListener('open', () => { if (stream.opened === null) stream.opened = performance.now(); });
+      // Added before the client's own listener, so `refused` is set before the client acts on it.
+      this.addEventListener('error', () => {
+        if (this.readyState === Native.CLOSED && stream.refused === null) stream.refused = performance.now();
+      });
       for (const type of ['heartbeat', 'refresh', 'refresh-all', 'rotate', 'warning']) {
         this.addEventListener(type, (e) => {
           stream.frames.push({type, id: e.lastEventId, data: e.data, at: performance.now()});
