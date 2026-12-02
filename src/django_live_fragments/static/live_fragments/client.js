@@ -33,10 +33,32 @@
     return { url: url(count), kept: refs.slice(0, count), left: refs.slice(count) };
   }
 
-  // The oldest moment the page can't vouch for: the smallest `data-lf-at` on the page.
-  function firstSince(els) {
-    const since = Math.min(...els.map((el) => Number(el.dataset.lfAt)).filter(Number.isFinite));
-    return Number.isFinite(since) ? since : null;
+  // The smallest `data-lf-at` among `els`, or null for none.
+  function oldest(els) {
+    const at = Math.min(...els.map((el) => Number(el.dataset.lfAt)).filter(Number.isFinite));
+    return Number.isFinite(at) ? at : null;
+  }
+
+  // An element is new until a stream whose URL was built while it was on the page has opened.
+  // New is judged by element, through a token: the wrapper a refresh swaps in, and each
+  // fragment nested in it, take the token of the element for the same ref that they replaced.
+  const tokens = new WeakMap();
+  const tokenOf = (el) => {
+    if (!tokens.has(el)) tokens.set(el, {});
+    return tokens.get(el);
+  };
+  // The tokens of the elements no longer new.
+  const covered = new WeakSet();
+  const isNew = (el) => !covered.has(tokenOf(el));
+
+  // What a new stream resumes from (client.md#reconnecting, "since"), for `mine`, the elements
+  // of the refs it will subscribe, among `els`, the wrappers on the page: the smallest
+  // `data-lf-at` of the new ones, or the last id if that is older and an element that is not
+  // new remains; the last id if none is new.
+  function sinceFor(mine, els) {
+    const at = oldest(mine.filter(isNew));
+    if (at === null) return lastId;
+    return lastId !== null && lastId < at && els.some((el) => !isNew(el)) ? lastId : at;
   }
 
   // A refresh's longest wait, after which it counts as failed and its request is aborted.
@@ -85,7 +107,8 @@
       // Only a marked 200 is swapped, whatever `htmx.config.responseHandling` says.
       const onSwap = (event) => {
         if (xhr === null || event.detail.xhr !== xhr) return;
-        if (!(marked(xhr) && xhr.status === 200)) event.detail.shouldSwap = false;
+        if (marked(xhr) && xhr.status === 200) replaced.set(xhr, heirs(el));
+        else event.detail.shouldSwap = false;
         // Gone is an answer, not an error: htmx neither fires its error events nor logs it.
         if (isGone(xhr)) event.detail.isError = false;
       };
@@ -185,6 +208,16 @@
   // Per htmx request, the moment it was sent, and the wrappers on the page before its swap.
   const sentAt = new WeakMap();
   const before = new WeakMap();
+  // Per refresh that swaps, the token of each wrapper it replaces, by ref: the wrapper itself
+  // and the fragments nested in it, the first of a ref in DOM order.
+  const replaced = new WeakMap();
+  const heirs = (el) => {
+    const found = new Map();
+    for (const wrapper of [el, ...el.querySelectorAll(WRAPPER)]) {
+      if (!found.has(refOf(wrapper))) found.set(refOf(wrapper), tokenOf(wrapper));
+    }
+    return found;
+  };
   // The id of the last event received, a server time.
   let lastId = null;
 
@@ -208,10 +241,14 @@
       const sent = sentAt.get(xhr);
       // The refresh view's render always follows its request (`never_cache`); any other may be a cache's.
       const cached = !marked(xhr);
+      const heir = replaced.get(xhr) ?? new Map();
+      replaced.delete(xhr);
       const again = new Set();
       for (const el of wrappers()) {
         if (old.has(el)) continue;
         const ref = refOf(el);
+        // A refresh's swap takes the place of what it replaced, and is new only if that was.
+        if (heir.has(ref)) tokens.set(el, heir.get(ref));
         if (Math.max(heard.get(ref) ?? 0, heardAll) > sent) again.add(ref);
         else if (cached && lastId !== null && Number(el.dataset.lfAt) < lastId) again.add(ref);
       }
@@ -220,27 +257,53 @@
     true,
   );
 
-  let stream = null;
+  // The stream the page relies on, and the new half of a handover until its `open`.
+  let current = null;
+  let pending = null;
+  // A handover asked for while `pending` connects runs, if still needed, once that opens.
+  let asked = false;
 
-  function open() {
-    // One EventSource per page: opening does nothing while one is open or opening.
-    if (stream !== null && stream.readyState !== EventSource.CLOSED) return;
+  // The server subscribes the first `refCap` refs of a URL: learned from a stream's warning of
+  // refs dropped over its cap, and every ref until one comes.
+  let refCap = Infinity;
+
+  // The stream the page would open now: its URL, the refs it carries and those left out, its
+  // `since`, and `mine`, the elements of the refs the server will subscribe. Only those can be
+  // new to it: an element whose ref is left out stays as new as it was, until a change lets it in.
+  function plan() {
     const els = wrappers();
-    const { url, kept, left } = streamUrl(refsOf(els), firstSince(els));
+    const refs = refsOf(els);
+    // Any time in milliseconds this century has 13 digits: which refs fit doesn't depend on it.
+    const reach = new Set(streamUrl(refs, lastId ?? oldest(els)).kept.slice(0, refCap));
+    const mine = els.filter((el) => reach.has(refOf(el)));
+    const since = sinceFor(mine, els);
+    return { ...streamUrl(refs, since), since, els, mine };
+  }
+
+  // A new stream of the refs on the page now, or null when there are none to subscribe.
+  function connect() {
+    const { url, kept, left, since, els, mine } = plan();
     if (left.length) {
       console.error(
         `${PREFIX} ${left.length} refs left out of the stream URL, which would pass its budget of ` +
           `${URL_BUDGET} bytes; they render but won't refresh: ${left.join(" ")}`,
       );
     }
-    if (!kept.length) return;
-    stream = new EventSource(url);
+    if (!kept.length) return null;
+    // The elements the URL was built with: the stream's `open` makes them no longer new, and
+    // those it leaves out new again, whatever a stream before covered.
+    const covers = mine.map((el) => [refOf(el), tokenOf(el)]);
+    const subscribed = new Set(mine);
+    const outs = els.filter((el) => !subscribed.has(el)).map(tokenOf);
+    const stream = { es: new EventSource(url), refs: kept, since, covers, outs, opened: false };
+    const es = stream.es;
+    es.addEventListener("open", () => onOpen(stream));
     for (const type of ["heartbeat", "refresh", "refresh-all", "rotate"]) {
-      stream.addEventListener(type, (event) => {
+      es.addEventListener(type, (event) => {
         lastId = Number(event.lastEventId);
       });
     }
-    stream.addEventListener("refresh", (event) => {
+    es.addEventListener("refresh", (event) => {
       const at = ++moment;
       for (const ref of JSON.parse(event.data)) {
         heard.set(ref, at);
@@ -248,19 +311,93 @@
       }
     });
     // Every ref on the page, those the stream doesn't subscribe included, spread over 5 s.
-    stream.addEventListener("refresh-all", () => {
+    es.addEventListener("refresh-all", () => {
       heardAll = ++moment;
       for (const ref of refsOf(wrappers())) setTimeout(() => refreshRef(ref), random(0, 5000));
     });
-    stream.addEventListener("warning", (event) => {
+    // A planned rotation: the server goes on delivering until the client closes the stream.
+    es.addEventListener("rotate", () => {
+      if (stream === current) handover();
+    });
+    es.addEventListener("warning", (event) => {
       const dropped = JSON.parse(event.data).dropped_refs;
       if (dropped) {
         console.error(
           `${PREFIX} the stream dropped ${dropped} refs over its cap of refs per connection; ` +
             "they render but won't refresh",
         );
+        // The server drops the last refs of the URL: their elements are covered by no stream.
+        refCap = stream.refs.length - dropped;
+        const out = new Set(stream.refs.slice(refCap));
+        for (const [ref, token] of stream.covers) if (out.has(ref)) covered.delete(token);
       }
     });
+    return stream;
+  }
+
+  function onOpen(stream) {
+    // EventSource's own reconnect opens it again; its retry resumes from its own last id.
+    if (stream.opened) return;
+    stream.opened = true;
+    // Its first frame will carry its since: a stream that dies before that resumes from it.
+    if (stream.since !== null) lastId = stream.since;
+    for (const token of stream.outs) covered.delete(token);
+    for (const [, token] of stream.covers) covered.add(token);
+    if (stream !== pending) return;
+    // The handover: the old stream closes only once the new one is live.
+    const old = current;
+    current = stream;
+    pending = null;
+    if (old !== null) old.es.close();
+    if (asked) {
+      asked = false;
+      const now = plan();
+      if (!sameRefs(now.kept, stream.refs) || now.mine.some(isNew)) handover();
+    }
+  }
+
+  // One EventSource per page: opening does nothing while one is open or opening, or handing over.
+  function open() {
+    if (pending !== null || (current !== null && current.es.readyState !== EventSource.CLOSED)) return;
+    current = connect();
+  }
+
+  // Replaces the stream with one for the refs on the page now, one handover at a time.
+  function handover() {
+    if (pending !== null) {
+      asked = true;
+      return;
+    }
+    if (current === null || current.es.readyState === EventSource.CLOSED) {
+      current = null;
+      open();
+      return;
+    }
+    pending = connect();
+    if (pending === null) closeAll();
+  }
+
+  function closeAll() {
+    for (const stream of [pending, current]) if (stream !== null) stream.es.close();
+    pending = current = null;
+    asked = false;
+  }
+
+  // The same refs in another order are the same set.
+  const sameRefs = (a, b) => {
+    const others = new Set(b);
+    return a.length === others.size && a.every((ref) => others.has(ref));
+  };
+
+  // The fragment set, recomputed after any DOM change: the refs a stream's URL would carry now,
+  // so a ref left out to fit the budget is not in it. A set that becomes empty closes the
+  // stream, one that stops being empty opens one, and one that changed hands it over.
+  function onDomChange() {
+    const refs = plan().kept;
+    const latest = pending ?? current;
+    if (!refs.length) closeAll();
+    else if (latest === null) open();
+    else if (!sameRefs(refs, latest.refs)) handover();
   }
 
   let started = false;
@@ -272,6 +409,11 @@
       console.error(`${PREFIX} the client needs htmx (2.0.4 or later), and window.htmx is missing`);
       return;
     }
+    let debounce = null;
+    new MutationObserver(() => {
+      clearTimeout(debounce);
+      debounce = setTimeout(onDomChange, 50);
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-lf-gone"] });
     open();
   }
 

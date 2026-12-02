@@ -27,6 +27,8 @@ from tests.browser.probes import requests
 from tests.browser.probes import shown
 from tests.browser.probes import until_ended
 from tests.browser.probes import until_sent
+from tests.browser.probes import watch
+from tests.browser.probes import watched
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -511,6 +513,7 @@ def test_a_nested_403_removes_only_the_nested_fragment(probes: Probes) -> None:
     # gets htmx's second `htmx:afterRequest` once the nested one is removed.
     container = probes.new(children=[nested], delays=[1500, 0], bare=True)
     open_page(probes, f=[container])
+    watch(probes.page, container)
 
     probes.publish(container)
     until_sent(probes.page, container, 1)
@@ -522,7 +525,10 @@ def test_a_nested_403_removes_only_the_nested_fragment(probes: Probes) -> None:
 
     assert meanwhile == (True, [None])
     assert [gone["ref"] for gone in recorded(probes.page, "lfGone")] == [ref(nested)]
-    assert (shown(probes.page, container), marks(probes.page, container)) == ("1", [])
+    # Its own refresh is swapped in, and nothing marks it: each change to the fragment set
+    # since then hands the stream over, and the new stream's catch-up refreshes it again.
+    assert watched(probes.page, container)[0] == "1"
+    assert (on_page(probes.page, container), marks(probes.page, container)) == (True, [])
 
 
 @pytest.mark.spec(REFRESHING)
