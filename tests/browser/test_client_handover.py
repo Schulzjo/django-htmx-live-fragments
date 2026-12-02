@@ -33,6 +33,7 @@ from tests.browser.probes import audit
 from tests.browser.probes import open_page
 from tests.browser.streams import HEARTBEAT_SECONDS
 from tests.browser.streams import HELPERS
+from tests.browser.streams import LONG_HEARTBEAT_SECONDS
 from tests.browser.streams import STREAM_PATH
 from tests.browser.streams import Streams
 from tests.browser.streams import at_of
@@ -90,6 +91,15 @@ def beating(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
 
 
 @pytest.fixture(scope="module")
+def steady(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """A worker whose heartbeat outlasts what a test holds, or runs on Playwright's clock."""
+    with served(
+        tmp_path_factory.mktemp("steady"), "steady", heartbeat(HEARTBEAT_SECONDS=LONG_HEARTBEAT_SECONDS)
+    ) as url:
+        yield url
+
+
+@pytest.fixture(scope="module")
 def rotating(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     with served(tmp_path_factory.mktemp("rotating"), "rotating", heartbeat(STREAM_MAX_AGE=ROTATING_MAX_AGE)) as url:
         yield url
@@ -121,6 +131,11 @@ def audited(page: Page) -> Iterator[Page]:
 @pytest.fixture
 def probes(audited: Page, beating: str) -> Probes:
     return Probes(audited, beating)
+
+
+@pytest.fixture
+def steady_probes(audited: Page, steady: str) -> Probes:
+    return Probes(audited, steady)
 
 
 def remove(page: Page, key: str) -> None:
@@ -330,8 +345,9 @@ def test_one_handover_at_a_time(probes: Probes) -> None:
 
 @pytest.mark.spec(SUBSCRIBING)
 def test_a_handover_asked_while_one_connects_is_dropped_when_the_change_was_undone(
-    probes: Probes,
+    steady_probes: Probes,
 ) -> None:
+    probes = steady_probes
     a, x, y = probes.new(), probes.new(), probes.new()
     held = Streams(probes.page)
     open_page(probes, f=[a])
@@ -372,7 +388,8 @@ def test_a_handover_asked_while_one_connects_runs_when_a_ref_left_meanwhile(prob
 
 @pytest.mark.spec(RECONNECTING)
 @pytest.mark.spec(SUBSCRIBING)
-def test_an_element_that_arrives_during_a_handover_is_new_to_its_stream(probes: Probes) -> None:
+def test_an_element_that_arrives_during_a_handover_is_new_to_its_stream(steady_probes: Probes) -> None:
+    probes = steady_probes
     a, x, y = probes.new(), probes.new(), probes.new()
     held = Streams(probes.page)
     open_page(probes, f=[a])
@@ -594,7 +611,8 @@ def test_a_ref_that_fits_only_without_since_is_left_out_and_new(probes: Probes) 
 
 
 @pytest.mark.spec(SUBSCRIBING)
-def test_an_undone_change_hands_nothing_over_on_a_page_over_the_budget(probes: Probes) -> None:
+def test_an_undone_change_hands_nothing_over_on_a_page_over_the_budget(steady_probes: Probes) -> None:
+    probes = steady_probes
     keys = [uuid.uuid4().hex for _ in range(120)]
     held = Streams(probes.page)
     open_page(probes, f=keys)

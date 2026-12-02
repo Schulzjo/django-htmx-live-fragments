@@ -29,6 +29,7 @@ from tests.browser.probes import open_page
 from tests.browser.probes import requests
 from tests.browser.probes import shown
 from tests.browser.streams import HELPERS
+from tests.browser.streams import LONG_HEARTBEAT_SECONDS
 from tests.browser.streams import STREAM_PATH
 from tests.browser.streams import Streams
 from tests.browser.streams import at_of
@@ -130,6 +131,15 @@ def beating(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
 
 
 @pytest.fixture(scope="module")
+def steady(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """A worker whose heartbeat outlasts what a test holds, or runs on Playwright's clock."""
+    with served(
+        tmp_path_factory.mktemp("steady"), "steady", heartbeat(HEARTBEAT_SECONDS=LONG_HEARTBEAT_SECONDS)
+    ) as url:
+        yield url
+
+
+@pytest.fixture(scope="module")
 def rotating(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     with served(tmp_path_factory.mktemp("rotating"), "rotating", heartbeat(STREAM_MAX_AGE=ROTATING_MAX_AGE)) as url:
         yield url
@@ -145,6 +155,11 @@ def audited(page: Page) -> Iterator[Page]:
 @pytest.fixture
 def probes(audited: Page, beating: str) -> Probes:
     return Probes(audited, beating)
+
+
+@pytest.fixture
+def steady_probes(audited: Page, steady: str) -> Probes:
+    return Probes(audited, steady)
 
 
 class Answers:
@@ -280,8 +295,9 @@ def test_a_stream_that_opened_resets_the_count_and_its_refused_retry_resumes_fro
 
 @pytest.mark.spec(RECONNECTING)
 def test_a_set_change_while_a_reopen_is_pending_opens_at_once_and_the_timer_opens_nothing_more(
-    probes: Probes,
+    steady_probes: Probes,
 ) -> None:
+    probes = steady_probes
     a, x = probes.new(), probes.new()
     Answers(probes.page, HTTPStatus.BAD_GATEWAY)
     probes.page.clock.install()
