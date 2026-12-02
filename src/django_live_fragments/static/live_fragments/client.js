@@ -176,6 +176,50 @@
     true,
   );
 
+  // A swap in flight (docs/spec/client.md#refreshing). Moments are the browser's, counted
+  // in one sequence, so "after the request was sent" compares no clock and has no ties.
+  let moment = 0;
+  // Per ref, the moment its last `refresh` event arrived; `refresh-all` counts for every ref.
+  const heard = new Map();
+  let heardAll = 0;
+  // Per htmx request, the moment it was sent, and the wrappers on the page before its swap.
+  const sentAt = new WeakMap();
+  const before = new WeakMap();
+  // The id of the last event received, a server time.
+  let lastId = null;
+
+  // Capture phase: an app listener that stops these events can't hide a request from the client.
+  document.addEventListener("htmx:beforeRequest", (event) => sentAt.set(event.detail.xhr, ++moment), true);
+  document.addEventListener(
+    "htmx:beforeSwap",
+    (event) => {
+      if (sentAt.has(event.detail.xhr)) before.set(event.detail.xhr, new Set(wrappers()));
+    },
+    true,
+  );
+  // htmx fires `htmx:afterSwap` once per element it swapped in, all after the whole swap: the first acts.
+  document.addEventListener(
+    "htmx:afterSwap",
+    (event) => {
+      const xhr = event.detail.xhr;
+      const old = before.get(xhr);
+      if (old === undefined) return;
+      before.delete(xhr);
+      const sent = sentAt.get(xhr);
+      // The refresh view's render always follows its request (`never_cache`); any other may be a cache's.
+      const cached = !marked(xhr);
+      const again = new Set();
+      for (const el of wrappers()) {
+        if (old.has(el)) continue;
+        const ref = refOf(el);
+        if (Math.max(heard.get(ref) ?? 0, heardAll) > sent) again.add(ref);
+        else if (cached && lastId !== null && Number(el.dataset.lfAt) < lastId) again.add(ref);
+      }
+      for (const ref of again) refreshRef(ref);
+    },
+    true,
+  );
+
   let stream = null;
 
   function open() {
@@ -191,11 +235,21 @@
     }
     if (!kept.length) return;
     stream = new EventSource(url);
+    for (const type of ["heartbeat", "refresh", "refresh-all", "rotate"]) {
+      stream.addEventListener(type, (event) => {
+        lastId = Number(event.lastEventId);
+      });
+    }
     stream.addEventListener("refresh", (event) => {
-      for (const ref of JSON.parse(event.data)) setTimeout(() => refreshRef(ref), random(0, 250));
+      const at = ++moment;
+      for (const ref of JSON.parse(event.data)) {
+        heard.set(ref, at);
+        setTimeout(() => refreshRef(ref), random(0, 250));
+      }
     });
     // Every ref on the page, those the stream doesn't subscribe included, spread over 5 s.
     stream.addEventListener("refresh-all", () => {
+      heardAll = ++moment;
       for (const ref of refsOf(wrappers())) setTimeout(() => refreshRef(ref), random(0, 5000));
     });
     stream.addEventListener("warning", (event) => {

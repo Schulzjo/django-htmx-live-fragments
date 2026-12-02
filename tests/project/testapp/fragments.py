@@ -11,6 +11,7 @@ from tests.project.testapp import services
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
 from tests.project.testapp.models import rooms_for
+from tests.project.testapp.topics import board_topic
 from tests.project.testapp.topics import note_topic
 from tests.project.testapp.topics import probe_topic
 from tests.project.testapp.topics import room_topic
@@ -45,6 +46,18 @@ class NoteForm(NoteFragment):
 
     name = "testapp.note_form"
     template = "testapp/_note_form.html"
+
+
+class NoteBoard(NoteFragment):
+    """A container holding the note's own fragment, as a board holds its cards
+    (docs/spec/recipes.md#pattern-b-a-live-container-with-live-items). It refreshes on a
+    topic of its own, which the tests don't publish: they refresh it by hand."""
+
+    name = "testapp.note_board"
+    template = "testapp/_note_board.html"
+
+    def refresh_on(self) -> list[str]:
+        return [board_topic(self.key)]  # type: ignore[arg-type]
 
 
 class RoomBase(LiveFragment):

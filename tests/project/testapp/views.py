@@ -89,12 +89,19 @@ def rename_room(request: HttpRequest, pk: int) -> HttpResponse:
 
 
 def live_page(request: HttpRequest) -> HttpResponse:
-    """Notes (`note`), notes' forms (`form`) and rooms (`room`) by pk, each repeatable, with the
-    client: a room the user isn't a member of renders nothing, as its fragment's `allowed()` says."""
+    """Notes (`note`), notes' forms (`form`), rooms (`room`) and boards holding a note
+    (`board`) by pk, each repeatable, with the client: a room the user isn't a member of
+    renders nothing, as its fragment's `allowed()` says. `boost` sets `hx-boost` on `<body>`,
+    `link` adds an `<a id="link">` to that path, and `get` a `<button id="get">` that swaps
+    `#notes` for the one at that path, as an app's `hx-get` would."""
     context = {
         "notes": request.GET.getlist("note"),
         "forms": request.GET.getlist("form"),
         "rooms": request.GET.getlist("room"),
+        "boards": request.GET.getlist("board"),
+        "boost": "boost" in request.GET,
+        "link": request.GET.get("link", ""),
+        "get": request.GET.get("get", ""),
     }
     return render(request, "testapp/live_page.html", context)
 

@@ -504,7 +504,9 @@ def test_hx_headers_are_honoured_on_a_failure(page: Page, live_url: str) -> None
 @pytest.mark.spec(REFRESHING)
 @pytest.mark.required("nested result")
 def test_a_nested_403_removes_only_the_nested_fragment(probes: Probes) -> None:
-    nested = probes.new(statuses=[HTTPStatus.FORBIDDEN])
+    # The container's swap brings the nested fragment back, rendered before its event arrived,
+    # so it is refreshed once more (a swap in flight): that refresh finds it on the page.
+    nested = probes.new(statuses=[HTTPStatus.FORBIDDEN, HTTPStatus.OK])
     # The nested wrapper directly inside the container's, which is so its nearest ancestor and
     # gets htmx's second `htmx:afterRequest` once the nested one is removed.
     container = probes.new(children=[nested], delays=[1500, 0], bare=True)
