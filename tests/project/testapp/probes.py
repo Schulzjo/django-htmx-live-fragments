@@ -7,7 +7,8 @@ real refresh view answer (`fragments.py`): 403 through `allowed()`, 404 through
 `key_type`, 500 by raising. Any other status the middleware answers itself, in front of the
 view, as an app's middleware or a rate limiter would: with `LF-Response: 1` when the plan
 says `mark`. On the stream path, the middleware numbers each connect that names a planned
-probe, and the plan's `raises` says whether the probe's `allowed()` raises in that connect.
+probe, and the plan's `raises` says whether the probe's `allowed()` raises in that connect,
+its `skips` whether it returns False there.
 A probe without a plan renders as any fragment does.
 """
 
@@ -68,6 +69,8 @@ class Plan:
     mark: bool = False
     # By stream connect naming the probe, the last repeating: 1 when its `allowed()` raises.
     raises: tuple[int, ...] = (0,)
+    # By stream connect naming the probe, the last repeating: 1 when its `allowed()` is false.
+    skips: tuple[int, ...] = (0,)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -96,6 +99,8 @@ _connects: dict[str, int] = {}
 _current: contextvars.ContextVar[Planned | None] = contextvars.ContextVar("probe", default=None)
 # The probes whose `allowed()` raises in the stream connect being served.
 _raising: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar("raising", default=frozenset())
+# The probes whose `allowed()` is false in the stream connect being served.
+_skipping: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar("skipping", default=frozenset())
 
 
 def plan(key: str) -> Plan:
@@ -123,17 +128,27 @@ def raises(key: object) -> bool:
     return key in _raising.get()
 
 
+def skips(key: object) -> bool:
+    """Whether the probe `key`'s `allowed()` is false in the request being served."""
+    return key in _skipping.get()
+
+
 def _connect(request: HttpRequest) -> None:
-    """Numbers this stream connect for each planned probe it names, and sets those that raise."""
+    """Numbers this stream connect for each planned probe it names, and sets those that raise
+    and those it skips."""
     keys = {match["key"] for ref in request.GET.getlist("f") if (match := STREAM_REF.fullmatch(ref))}
     raising = set()
+    skipping = set()
     with _lock:
         for key in keys & _plans.keys():
             n = _connects[key] = _connects.get(key, 0) + 1
-            steps = _plans[key].raises
-            if steps[min(n, len(steps)) - 1]:
+            plan = _plans[key]
+            if plan.raises[min(n, len(plan.raises)) - 1]:
                 raising.add(key)
+            if plan.skips[min(n, len(plan.skips)) - 1]:
+                skipping.add(key)
     _raising.set(frozenset(raising))
+    _skipping.set(frozenset(skipping))
 
 
 def _start(request: HttpRequest) -> Planned | None:
@@ -193,8 +208,9 @@ def _numbers(value: str) -> tuple[int, ...]:
 @require_POST
 def set_plan(request: HttpRequest, key: str) -> HttpResponse:
     """The probe `key`'s plan, from the form fields `statuses`, `delays` (comma-separated),
-    `children` (comma-separated keys), `button`, `target`, `link`, `topic`, `raises`
-    (comma-separated), and `bare` and `mark` (any value); a field left out keeps its default."""
+    `children` (comma-separated keys), `button`, `target`, `link`, `topic`, `raises` and
+    `skips` (comma-separated), and `bare` and `mark` (any value); a field left out keeps its
+    default."""
     data = request.POST
     new = Plan(
         statuses=_numbers(data["statuses"]) if "statuses" in data else Plan.statuses,
@@ -207,6 +223,7 @@ def set_plan(request: HttpRequest, key: str) -> HttpResponse:
         bare="bare" in data,
         mark="mark" in data,
         raises=_numbers(data["raises"]) if "raises" in data else Plan.raises,
+        skips=_numbers(data["skips"]) if "skips" in data else Plan.skips,
     )
     with _lock:
         _plans[key] = new

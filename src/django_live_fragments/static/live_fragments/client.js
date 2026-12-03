@@ -107,8 +107,15 @@
       // Only a marked 200 is swapped, whatever `htmx.config.responseHandling` says.
       const onSwap = (event) => {
         if (xhr === null || event.detail.xhr !== xhr) return;
-        if (marked(xhr) && xhr.status === 200) replaced.set(xhr, heirs(el));
-        else event.detail.shouldSwap = false;
+        if (marked(xhr) && xhr.status === 200) {
+          const heir = heirs(el);
+          // A skipped ref that came back is on the page with nothing subscribed to it: its
+          // element is new, as one a change added.
+          if (cameBack(ref)) heir.delete(ref);
+          replaced.set(xhr, heir);
+        } else {
+          event.detail.shouldSwap = false;
+        }
         // Gone is an answer, not an error: htmx neither fires its error events nor logs it.
         if (isGone(xhr)) event.detail.isError = false;
       };
@@ -160,6 +167,7 @@
   function onResult(el, ref, xhr) {
     if (marked(xhr) && xhr.status === 200) {
       // htmx has swapped the new wrapper in, without the old one's marks.
+      if (el.hasAttribute("data-lf-stale")) recovered(ref);
       settled(ref);
     } else if (isGone(xhr)) {
       const gone = new CustomEvent("lf:gone", { bubbles: true, cancelable: true, detail: { ref, status: xhr.status } });
@@ -277,12 +285,53 @@
   // refs dropped over its cap, and every ref until one comes.
   let refCap = Infinity;
 
-  // The handover that retries refs whose server code raised at connect comes after a random 1
-  // to 10 s, doubled per consecutive stream that reported such refs, up to 5 minutes.
-  const FAILED_FIRST = [1000, 10_000];
-  const FAILED_CAP = 300_000;
+  // The handovers that retry refs whose server code raised at connect, and subscribe skipped
+  // refs that came back, come after a random 1 to 10 s, doubled per consecutive stream that
+  // reported failed refs, or on which a skipped ref came back, up to 5 minutes.
+  const UNSUBSCRIBED_FIRST = [1000, 10_000];
+  const UNSUBSCRIBED_CAP = 300_000;
+  const backoff = (count) => Math.min(random(...UNSUBSCRIBED_FIRST) * 2 ** count, UNSUBSCRIBED_CAP);
+  // Those consecutive streams, and the two pending handovers.
   let reports = 0;
-  let failedRetry = null;
+  let backs = 0;
+  const failedRetry = { timer: null, due: Infinity };
+  const backRetry = { timer: null, due: Infinity };
+
+  function arm(retry, delay) {
+    clearTimeout(retry.timer);
+    retry.due = performance.now() + delay;
+    retry.timer = setTimeout(() => {
+      disarm(retry);
+      handover();
+    }, delay);
+  }
+
+  function disarm(retry) {
+    clearTimeout(retry.timer);
+    retry.timer = null;
+    retry.due = Infinity;
+  }
+
+  // A refresh of a ref the stream named in `failed_refs` succeeded after failing: the system has
+  // recovered, so the pending handover runs after a random 1 to 10 s if that comes sooner, the
+  // count kept.
+  function recovered(ref) {
+    if (current === null || !current.failed.has(ref) || failedRetry.timer === null) return;
+    const delay = random(...UNSUBSCRIBED_FIRST);
+    if (performance.now() + delay < failedRetry.due) arm(failedRetry, delay);
+  }
+
+  // A refresh of a ref the stream named in `skipped_refs` got a marked 200: `allowed()` has turned
+  // true since the connect. The first such ref of a stream arms the handover and counts the stream.
+  function cameBack(ref) {
+    if (current === null || !current.skipped.delete(ref)) return false;
+    if (!current.cameBack) {
+      current.cameBack = true;
+      arm(backRetry, backoff(backs));
+      backs += 1;
+    }
+    return true;
+  }
 
   // A stream reports failed refs in the warning after its first frame, or never: its first
   // event after that frame that is anything else, or its end before one, resets the count.
@@ -293,7 +342,11 @@
     if (!failed) reports = 0;
   }
 
+  // A stream that ends without a skipped ref having come back on it resets that count too.
   function end(stream) {
+    if (stream.ended) return;
+    stream.ended = true;
+    if (!stream.cameBack) backs = 0;
     if (stream.judged) return;
     stream.judged = true;
     reports = 0;
@@ -338,6 +391,11 @@
       watch: null,
       frames: 0,
       judged: false,
+      ended: false,
+      // The refs its warning named, and whether a skipped one came back on it.
+      failed: new Set(),
+      skipped: new Set(),
+      cameBack: false,
     };
     const es = stream.es;
     listen(stream);
@@ -373,9 +431,12 @@
       if (stream === current) handover();
     });
     es.addEventListener("warning", (event) => {
-      const { dropped_refs: dropped, failed_refs: failed } = JSON.parse(event.data);
+      const { dropped_refs: dropped, failed_refs: failed, skipped_refs: skipped } = JSON.parse(event.data);
+      // Not logged: a deleted object or a revoked permission is ordinary.
+      if (skipped) stream.skipped = new Set(skipped);
       if (failed) {
-        const delay = Math.min(random(...FAILED_FIRST) * 2 ** reports, FAILED_CAP);
+        stream.failed = new Set(failed);
+        const delay = backoff(reports);
         reports += 1;
         console.error(
           `${PREFIX} the server's code raised for ${failed.length} refs at connect; they render but ` +
@@ -383,11 +444,7 @@
             failed.join(" "),
         );
         // The old stream stays open until the handover's is, so every other ref stays live.
-        clearTimeout(failedRetry);
-        failedRetry = setTimeout(() => {
-          failedRetry = null;
-          handover();
-        }, delay);
+        arm(failedRetry, delay);
       }
       if (dropped) {
         console.error(
@@ -441,6 +498,10 @@
     // Each connect, EventSource's own reconnect included, is a stream of its own to the server.
     stream.frames = 0;
     stream.judged = false;
+    stream.ended = false;
+    stream.failed = new Set();
+    stream.skipped = new Set();
+    stream.cameBack = false;
     // EventSource's own reconnect opens it again; its retry resumes from its own last id.
     const first = !stream.opened;
     if (first) {
@@ -450,10 +511,11 @@
       for (const token of stream.outs) covered.delete(token);
       for (const [, token] of stream.covers) covered.add(token);
     }
-    // It tried every ref on the page, the failed ones included: its own warning arms the retry again.
+    // It tried every ref on the page, the failed and skipped ones included: its own warning
+    // arms the handovers again.
     if (!wrappers().some(isNew)) {
-      clearTimeout(failedRetry);
-      failedRetry = null;
+      disarm(failedRetry);
+      disarm(backRetry);
     }
     if (!first || stream !== pending) return;
     // The handover: the old stream closes only once the new one is live.
