@@ -226,6 +226,7 @@ class Probes:
         topic: str | None = None,
         bare: bool = False,
         mark: bool = False,
+        raises: Iterable[int] = (),
     ) -> str:
         """A new probe's key, its plan set: one key per test, since the server is shared."""
         key = uuid.uuid4().hex
@@ -240,6 +241,7 @@ class Probes:
             topic=topic,
             bare=bare,
             mark=mark,
+            raises=raises,
         )
         return key
 
@@ -256,10 +258,11 @@ class Probes:
         topic: str | None = None,
         bare: bool = False,
         mark: bool = False,
+        raises: Iterable[int] = (),
     ) -> None:
-        """Sets the probe's plan, and counts its requests from 0 again."""
+        """Sets the probe's plan, and counts its requests and its connects from 0 again."""
         form: dict[str, str | float | bool] = {"children": ",".join(children)}
-        for field, numbers in (("statuses", statuses), ("delays", delays)):
+        for field, numbers in (("statuses", statuses), ("delays", delays), ("raises", raises)):
             if listed := ",".join(map(str, numbers)):
                 form[field] = listed
         texts = {"button": button, "target": target, "link": link, "topic": topic}
