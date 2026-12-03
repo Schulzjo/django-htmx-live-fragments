@@ -129,11 +129,12 @@ def retry_ms(end: str, streams: int) -> list[float]:
 
 
 def warned(page: Page, index: int, timeout: float = SCRIPT_MS) -> dict[str, Any]:
-    """The `event: warning` of stream `index`, once it has come, with its data parsed."""
+    """The first `event: warning` of stream `index`, once it has come, with its data parsed.
+    EventSource's own reconnect can bring a stream a second one."""
     page.wait_for_function(
         "(index) => lf.streams[index]?.frames.some((f) => f.type === 'warning')", arg=index, timeout=timeout
     )
-    (frame,) = [frame for frame in streams(page)[index]["frames"] if frame["type"] == "warning"]
+    frame = next(frame for frame in streams(page)[index]["frames"] if frame["type"] == "warning")
     return {**frame, "data": json.loads(frame["data"])}
 
 
@@ -485,7 +486,6 @@ def test_a_reconnect_that_reports_failed_refs_again_doubles_the_delay(probes: Pr
     # The first connect reports r and ends; EventSource's own retry reaches the worker and reports it again.
     Answers(probes.page, first_frame_only(10, {"failed_refs": [ref(r)]}))
     open_page(probes, f=[r], init=random_at("low"))
-    warned(probes.page, 0)
     probes.page.wait_for_function(
         "() => lf.streams[0].frames.filter((f) => f.type === 'warning').length === 2", timeout=SCRIPT_MS
     )
