@@ -36,13 +36,14 @@ CACHED_PROPERTIES = (functools.cached_property, functional.cached_property)
 
 
 @register.simple_tag
-def live_fragments_js() -> SafeString:
-    """`{% live_fragments_js %}`: the client's script tag, whose attributes are its whole configuration."""
+def live_fragments_js(*, verify: object = False) -> SafeString:
+    """`{% live_fragments_js [verify=…] %}`: the client's script tag, whose attributes are its whole configuration."""
     return format_html(
-        '<script src="{}" defer data-lf-stream-url="{}" data-lf-heartbeat="{}"></script>',
+        '<script src="{}" defer data-lf-stream-url="{}" data-lf-heartbeat="{}"{}></script>',
         static("live_fragments/client.js"),
         reverse("django_live_fragments:stream"),
         conf.live_settings().HEARTBEAT_SECONDS,
+        SafeString(" data-lf-verify") if verify else "",
     )
 
 

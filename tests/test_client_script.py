@@ -8,16 +8,25 @@ from __future__ import annotations
 import re
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import TYPE_CHECKING
+from typing import Any
 
 import pytest
+from django.contrib.auth.models import User
 from django.contrib.staticfiles import finders
 from django.template import Context
+from django.template import Engine
+from django.template import RequestContext
 from django.template import Template
+from django.template import TemplateSyntaxError
 from django.test import override_settings
 from django.urls import include
 from django.urls import path
 
 import django_live_fragments
+
+if TYPE_CHECKING:
+    from django.test import RequestFactory
 
 TAGS = "fragments.md#the-template-tags"
 CLIENT = Path(django_live_fragments.__file__).resolve().parent / "static" / "live_fragments" / "client.js"
@@ -44,8 +53,8 @@ class Elements(HTMLParser):
         self.text.append(data)
 
 
-def render(source: str = "{% live_fragments_js %}") -> str:
-    return Template("{% load live_fragments %}" + source).render(Context())
+def render(source: str = "{% live_fragments_js %}", context: dict[str, Any] | None = None) -> str:
+    return Template("{% load live_fragments %}" + source).render(Context(context))
 
 
 def script_tag(html: str) -> dict[str, str | None]:
@@ -82,6 +91,89 @@ def test_the_stream_url_is_reversed_from_wherever_the_urls_are_included() -> Non
 @override_settings(STATIC_URL="/assets/")
 def test_the_script_src_goes_through_static() -> None:
     assert script_tag(render())["src"] == "/assets/live_fragments/client.js"
+
+
+# The one argument, `verify`
+
+
+@pytest.mark.spec(TAGS)
+def test_verify_is_off_by_default() -> None:
+    assert "data-lf-verify" not in script_tag(render())
+
+
+@pytest.mark.spec(TAGS)
+def test_verify_true_adds_data_lf_verify() -> None:
+    without = script_tag(render())
+
+    assert script_tag(render("{% live_fragments_js verify=True %}")) == {**without, "data-lf-verify": None}
+
+
+@pytest.mark.spec(TAGS)
+def test_verify_false_renders_the_tag_without_it() -> None:
+    assert render("{% live_fragments_js verify=False %}") == render()
+
+
+@pytest.mark.spec(TAGS)
+@pytest.mark.parametrize(
+    ("source", "context"),
+    [
+        ("verify=flag", {"flag": True}),
+        ("verify=user.is_staff", {"user": {"is_staff": True}}),
+        ('verify=flag|default:"on"', {"flag": ""}),
+    ],
+)
+def test_verify_is_on_when_its_expression_resolves_true(source: str, context: dict[str, Any]) -> None:
+    rendered = render("{% live_fragments_js " + source + " %}", context)
+
+    assert "data-lf-verify" in script_tag(rendered)
+
+
+@pytest.mark.spec(TAGS)
+@pytest.mark.parametrize(
+    ("source", "context"),
+    [
+        ("verify=flag", {"flag": False}),
+        ("verify=flag", {}),
+        ("verify=user.is_staff", {"user": {"is_staff": False}}),
+        ('verify=flag|default:""', {"flag": ""}),
+    ],
+)
+def test_verify_is_off_when_its_expression_resolves_false(source: str, context: dict[str, Any]) -> None:
+    rendered = render("{% live_fragments_js " + source + " %}", context)
+
+    assert "data-lf-verify" not in script_tag(rendered)
+
+
+@pytest.mark.spec(TAGS)
+def test_request_user_is_staff_is_off_without_the_request_context_processor(rf: RequestFactory) -> None:
+    source = "{% load live_fragments %}{% live_fragments_js verify=request.user.is_staff %}"
+    libraries = {"live_fragments": "django_live_fragments.templatetags.live_fragments"}
+    auth = "django.contrib.auth.context_processors.auth"
+    request = rf.get("/")
+    request.user = User(username="staff", is_staff=True)
+
+    without = Engine(context_processors=[auth], libraries=libraries).from_string(source)
+    with_it = Engine(
+        context_processors=[auth, "django.template.context_processors.request"], libraries=libraries
+    ).from_string(source)
+
+    assert "data-lf-verify" not in script_tag(without.render(RequestContext(request)))
+    assert "data-lf-verify" in script_tag(with_it.render(RequestContext(request)))
+
+
+@pytest.mark.spec(TAGS)
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ("True", "too many positional arguments"),
+        ("verify=True True", "positional argument(s) after some keyword argument(s)"),
+        ("other=True", "unexpected keyword argument 'other'"),
+        ("verify=True other=True", "unexpected keyword argument 'other'"),
+    ],
+)
+def test_verify_is_the_tags_only_argument_and_only_by_name(arguments: str, message: str) -> None:
+    with pytest.raises(TemplateSyntaxError, match=re.escape(message)):
+        Template("{% load live_fragments %}{% live_fragments_js " + arguments + " %}")
 
 
 @pytest.mark.spec(TAGS)
