@@ -7,8 +7,8 @@ aborted; every EventSource the page creates (`lf.streams`), with the URL it was 
 when it was created, opened, closed by the page and refused (an `error` that left it `CLOSED`),
 each frame it received, and each `error` with its `readyState`; each delay a stream's listener
 asked `setTimeout` for while handling a frame (`lf.timers`); and every `fetch()` the page makes,
-with when it was sent, its status (0 for a network error), and when its body was read
-(`lf.fetches`). A test that sets
+with when it was sent, its status (0 for a network error), whether it carries
+`LF-Response: 1`, and when its body was read, and what it was (`lf.fetches`). A test that sets
 `window.lfStreamUrl` in an init script of its own changes the URL a stream connects to.
 
 A request's `done` is taken at `readystatechange` DONE, before htmx's `onload` runs: the
@@ -51,6 +51,8 @@ SETTLED_MS = 250
 # Added before any script of the page, so it sees every XHR htmx sends.
 PAGE_HELPERS = r"""
 (() => {
+  // Added by both `Probes` and the oracle: the first one wraps the page's XHR, fetch and EventSource.
+  if (window.lf) return;
   const requests = [];
   const open = XMLHttpRequest.prototype.open;
   const send = XMLHttpRequest.prototype.send;
@@ -89,13 +91,18 @@ PAGE_HELPERS = r"""
   window.fetch = function (input, init) {
     const url = new URL(String(input instanceof Request ? input.url : input), location.href).pathname;
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
-    const record = {method, url, sent: performance.now(), status: null, read: null};
+    const record = {method, url, sent: performance.now(), status: null, marked: null, read: null, body: null};
     fetches.push(record);
     return fetchNative.call(this, input, init).then((response) => {
       record.status = response.status;
+      record.marked = response.headers.get('LF-Response') === '1';
       // Read before whoever awaits the body runs on: what it does next has run once `read` is set.
       const text = response.text.bind(response);
-      response.text = () => text().then((body) => { record.read = performance.now(); return body; });
+      response.text = () => text().then((body) => {
+        record.read = performance.now();
+        record.body = body;
+        return body;
+      });
       return response;
     }, (error) => {
       // A network error: status 0, as an XHR's.
@@ -254,6 +261,7 @@ class Probes:
         mark: bool = False,
         raises: Iterable[int] = (),
         skips: Iterable[int] = (),
+        cache: bool = False,
     ) -> str:
         """A new probe's key, its plan set: one key per test, since the server is shared."""
         key = uuid.uuid4().hex
@@ -270,6 +278,7 @@ class Probes:
             mark=mark,
             raises=raises,
             skips=skips,
+            cache=cache,
         )
         return key
 
@@ -288,6 +297,7 @@ class Probes:
         mark: bool = False,
         raises: Iterable[int] = (),
         skips: Iterable[int] = (),
+        cache: bool = False,
     ) -> None:
         """Sets the probe's plan, and counts its requests and its connects from 0 again."""
         form: dict[str, str | float | bool] = {"children": ",".join(children)}
@@ -300,6 +310,8 @@ class Probes:
             form["bare"] = True
         if mark:
             form["mark"] = True
+        if cache:
+            form["cache"] = True
         response = self.page.request.post(f"{self.live_url}/probes/{key}/", form=form)
         assert (response.status, response.text()) == (HTTPStatus.OK, "planned")
 
@@ -321,6 +333,11 @@ class Probes:
     def open(self, path: str) -> None:
         self.page.goto(self.live_url + path)
         self.page.wait_for_function("() => window.htmx !== undefined", timeout=SCRIPT_MS)
+
+    def cache(self, key: str) -> None:
+        """Requests the probe's refresh URL once, so that a caching probe's cache holds this render."""
+        response = self.page.request.get(f"{self.live_url}/_live/f/testapp.probe/{key}/")
+        assert (response.status, response.headers.get("lf-response")) == (HTTPStatus.OK, "1")
 
     def publish(self, topic: str) -> None:
         """Publishes a probe topic through the server: a probe's key, or the topic its plan names."""
