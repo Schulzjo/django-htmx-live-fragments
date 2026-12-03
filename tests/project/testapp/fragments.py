@@ -78,6 +78,9 @@ class RoomBase(LiveFragment):
     def context(self) -> dict[str, Any]:
         return {"room": self.room}
 
+    def version(self) -> str:
+        return self.room.name  # type: ignore[union-attr]
+
     @cached_property
     def room(self) -> Room | None:
         raise NotImplementedError
@@ -174,6 +177,10 @@ class ProbeFragment(LiveFragment):
         if self.key is None:
             return []
         return [probe_topic(probes.plan(self.key).topic or self.key)]
+
+    def version(self) -> str | None:
+        # What `POST /probes/<key>/version/` set: a write that publishes nothing.
+        return probes.version(self.key)
 
     def context(self) -> dict[str, Any]:
         if probes.planned_status(self.key) == HTTPStatus.INTERNAL_SERVER_ERROR:

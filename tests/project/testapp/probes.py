@@ -96,6 +96,7 @@ _lock = threading.Lock()
 _plans: dict[str, Plan] = {}
 _requests: dict[str, int] = {}
 _connects: dict[str, int] = {}
+_versions: dict[str, str] = {}
 _current: contextvars.ContextVar[Planned | None] = contextvars.ContextVar("probe", default=None)
 # The probes whose `allowed()` raises in the stream connect being served.
 _raising: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar("raising", default=frozenset())
@@ -121,6 +122,12 @@ def planned_status(key: object) -> int:
     if current is None or current.key != key:
         return HTTPStatus.OK
     return current.status
+
+
+def version(key: object) -> str | None:
+    """The probe `key`'s version, as `set_version` last set it; None until then."""
+    with _lock:
+        return _versions.get(key) if isinstance(key, str) else None
 
 
 def raises(key: object) -> bool:
@@ -233,6 +240,15 @@ def set_plan(request: HttpRequest, key: str) -> HttpResponse:
 
 
 @require_POST
+def set_version(request: HttpRequest, key: str) -> HttpResponse:
+    """Sets the probe `key`'s version from the form field `version`, and publishes nothing: a
+    write that doesn't call `refresh()`."""
+    with _lock:
+        _versions[key] = request.POST["version"]
+    return HttpResponse("set")
+
+
+@require_POST
 def post(request: HttpRequest) -> HttpResponse:
     """A probe's button: answers after `delay` ms with `status` (200 by default), with
     `HX-Trigger: <trigger>` if given."""
@@ -254,11 +270,13 @@ def page(request: HttpRequest) -> HttpResponse:
     """Probes in `#root` (`f`), in a table (`row`) and in a list (`item`), each repeatable;
     `body` sets `<body>`'s attributes (`inherit` or `boost`), and each `attr=<name>=<value>`
     one more; `ext=response-targets` loads that extension, `link` adds an `<a id="link">`, and
-    `client` loads the client: `head` after htmx, `first` before it."""
+    `client` loads the client: `head` after htmx, `first` before it, with `verify` set
+    verify mode on."""
     context: dict[str, object] = {name: request.GET.getlist(name) for name in PAGE_LISTS}
     context["body"] = request.GET.get("body", "")
     context["attributes"] = [attribute.partition("=")[::2] for attribute in request.GET.getlist("attr")]
     context["extension"] = htmx.RESPONSE_TARGETS if request.GET.get("ext") == "response-targets" else ""
     context["link"] = request.GET.get("link", "")
     context["client"] = request.GET.get("client", "")
+    context["verify"] = "verify" in request.GET
     return render(request, "testapp/probe_page.html", context)

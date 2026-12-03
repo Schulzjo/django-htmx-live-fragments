@@ -325,6 +325,15 @@ def test_a_tag_outside_the_format_raises(tag: object) -> None:
     assert fragments.registry == {}
 
 
+@pytest.mark.spec(LIVE_FRAGMENT)
+@pytest.mark.required("wrapper tag")
+def test_a_tag_of_words_raises_when_the_class_is_defined() -> None:
+    with pytest.raises(ImproperlyConfigured, match=r"\.tag must match .*, not 'Not A Tag'"):
+        define(tag="Not A Tag")
+
+    assert fragments.registry == {}
+
+
 # Keys
 
 

@@ -23,6 +23,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("probes/", probes.page),
     path("probes/post/", probes.post),
     path("probes/<str:key>/", probes.set_plan),
+    path("probes/<str:key>/version/", probes.set_version),
     path("probes/<str:topic>/publish/", probes.publish),
     path("notes/<int:pk>/rename/", views.rename_note),
     path("rooms/", views.create_room),
