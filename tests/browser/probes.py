@@ -5,8 +5,10 @@ A probe is a fragment of the test project whose refresh view answers what its pl
 sent and how it ended, so a test sees whether htmx issued a request and whether it was
 aborted; every EventSource the page creates (`lf.streams`), with the URL it was asked for,
 when it was created, opened, closed by the page and refused (an `error` that left it `CLOSED`),
-each frame it received, and each `error` with its `readyState`; and each delay a stream's listener
-asked `setTimeout` for while handling a frame (`lf.timers`). A test that sets
+each frame it received, and each `error` with its `readyState`; each delay a stream's listener
+asked `setTimeout` for while handling a frame (`lf.timers`); and every `fetch()` the page makes,
+with when it was sent, its status (0 for a network error), and when its body was read
+(`lf.fetches`). A test that sets
 `window.lfStreamUrl` in an init script of its own changes the URL a stream connects to.
 
 A request's `done` is taken at `readystatechange` DONE, before htmx's `onload` runs: the
@@ -82,6 +84,25 @@ PAGE_HELPERS = r"""
   new MutationObserver(() => { changed = performance.now(); }).observe(document, {
     childList: true, subtree: true, attributes: true, attributeFilter: ['data-lf-gone'],
   });
+  const fetches = [];
+  const fetchNative = window.fetch;
+  window.fetch = function (input, init) {
+    const url = new URL(String(input instanceof Request ? input.url : input), location.href).pathname;
+    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    const record = {method, url, sent: performance.now(), status: null, read: null};
+    fetches.push(record);
+    return fetchNative.call(this, input, init).then((response) => {
+      record.status = response.status;
+      // Read before whoever awaits the body runs on: what it does next has run once `read` is set.
+      const text = response.text.bind(response);
+      response.text = () => text().then((body) => { record.read = performance.now(); return body; });
+      return response;
+    }, (error) => {
+      // A network error: status 0, as an XHR's.
+      record.status = 0;
+      throw error;
+    });
+  };
   const streams = [];
   // Every EventSource the page created, for `lf.openStreams()`.
   const sources = [];
@@ -136,6 +157,7 @@ PAGE_HELPERS = r"""
   };
   window.lf = {
     requests,
+    fetches,
     streams,
     timers,
     // The type of the frame a stream's listener is handling now, or null.
@@ -144,6 +166,8 @@ PAGE_HELPERS = r"""
     refreshes: () => requests.map(keyOf).filter((key) => key !== null),
     refreshesOf: (key) => requests.filter((request) => keyOf(request) === key),
     posts: () => requests.filter((request) => request.method === 'POST'),
+    // The key of each refresh-view request sent with `fetch()` so far, in order.
+    fetched: () => fetches.map(keyOf).filter((key) => key !== null),
     openStreams: () => sources.filter((source) => source.readyState !== EventSource.CLOSED).length,
     sinceChange: () => performance.now() - changed,
     // The most refresh-view requests of one URL, so of one ref, in flight at once, by URL,
@@ -302,6 +326,11 @@ class Probes:
         """Publishes a probe topic through the server: a probe's key, or the topic its plan names."""
         response = self.page.request.post(f"{self.live_url}/probes/{topic}/publish/")
         assert (response.status, response.text()) == (HTTPStatus.OK, "published")
+
+    def version(self, key: str, version: str) -> None:
+        """Sets the probe's version through the server, and publishes nothing."""
+        response = self.page.request.post(f"{self.live_url}/probes/{key}/version/", form={"version": version})
+        assert (response.status, response.text()) == (HTTPStatus.OK, "set")
 
     def htmx_version(self) -> tuple[int, ...]:
         return tuple(int(part) for part in self.page.evaluate("htmx.version").split("."))

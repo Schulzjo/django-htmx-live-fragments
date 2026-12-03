@@ -108,7 +108,7 @@ def live_page(request: HttpRequest) -> HttpResponse:
     (`board`) by pk, each repeatable, with the client: a room the user isn't a member of
     renders nothing, as its fragment's `allowed()` says. `boost` sets `hx-boost` on `<body>`,
     `link` adds an `<a id="link">` to that path, and `get` a `<button id="get">` that swaps
-    `#notes` for the one at that path, as an app's `hx-get` would."""
+    `#notes` for the one at that path, as an app's `hx-get` would; `verify` sets verify mode on."""
     context = {
         "notes": request.GET.getlist("note"),
         "forms": request.GET.getlist("form"),
@@ -117,6 +117,7 @@ def live_page(request: HttpRequest) -> HttpResponse:
         "boost": "boost" in request.GET,
         "link": request.GET.get("link", ""),
         "get": request.GET.get("get", ""),
+        "verify": "verify" in request.GET,
     }
     return render(request, "testapp/live_page.html", context)
 

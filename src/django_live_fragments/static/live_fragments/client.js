@@ -73,6 +73,20 @@
   const dirty = new Set();
   // The wrapper the client is triggering `lf:refresh` on: dispatch is synchronous.
   let dispatching = null;
+  // The refreshes an event asked for that wait out their jitter, per ref: pending too.
+  const queued = new Map();
+
+  function refreshLater(ref, delay) {
+    queued.set(ref, (queued.get(ref) ?? 0) + 1);
+    setTimeout(() => {
+      const left = queued.get(ref) - 1;
+      if (left) queued.set(ref, left);
+      else queued.delete(ref);
+      refreshRef(ref);
+    }, delay);
+  }
+
+  const busy = (ref) => inFlight.has(ref) || dirty.has(ref) || queued.has(ref);
 
   async function refreshRef(ref) {
     if (inFlight.has(ref)) {
@@ -396,6 +410,11 @@
       failed: new Set(),
       skipped: new Set(),
       cameBack: false,
+      // Every ref its warning named, failed or skipped: none of them is subscribed.
+      named: new Set(),
+      // Its last id, and how often it dropped or was closed.
+      id: null,
+      drops: 0,
     };
     const es = stream.es;
     listen(stream);
@@ -404,6 +423,7 @@
     for (const type of ["heartbeat", "refresh", "refresh-all", "rotate"]) {
       es.addEventListener(type, (event) => {
         lastId = Number(event.lastEventId);
+        stream.id = lastId;
       });
     }
     for (const type of ["open", "heartbeat", "refresh", "refresh-all", "rotate", "warning"]) {
@@ -418,13 +438,13 @@
       const at = ++moment;
       for (const ref of JSON.parse(event.data)) {
         heard.set(ref, at);
-        setTimeout(() => refreshRef(ref), random(0, 250));
+        refreshLater(ref, random(0, 250));
       }
     });
     // Every ref on the page, those the stream doesn't subscribe included, spread over 5 s.
     es.addEventListener("refresh-all", () => {
       heardAll = ++moment;
-      for (const ref of refsOf(wrappers())) setTimeout(() => refreshRef(ref), random(0, 5000));
+      for (const ref of refsOf(wrappers())) refreshLater(ref, random(0, 5000));
     });
     // A planned rotation: the server goes on delivering until the client closes the stream.
     es.addEventListener("rotate", () => {
@@ -432,6 +452,7 @@
     });
     es.addEventListener("warning", (event) => {
       const { dropped_refs: dropped, failed_refs: failed, skipped_refs: skipped } = JSON.parse(event.data);
+      for (const ref of [...(failed ?? []), ...(skipped ?? [])]) stream.named.add(ref);
       // Not logged: a deleted object or a revoked permission is ordinary.
       if (skipped) stream.skipped = new Set(skipped);
       if (failed) {
@@ -457,6 +478,10 @@
         for (const [ref, token] of stream.covers) if (out.has(ref)) covered.delete(token);
       }
     });
+    // After the frame's other listeners, so a `refresh` frame's own refreshes are queued.
+    for (const type of ["heartbeat", "refresh", "refresh-all", "rotate"]) {
+      es.addEventListener(type, () => verdict(check));
+    }
     return stream;
   }
 
@@ -474,6 +499,7 @@
   }
 
   function close(stream) {
+    stream.drops += 1;
     end(stream);
     stream.es.close();
     clearTimeout(stream.watch);
@@ -502,6 +528,7 @@
     stream.failed = new Set();
     stream.skipped = new Set();
     stream.cameBack = false;
+    stream.named = new Set();
     // EventSource's own reconnect opens it again; its retry resumes from its own last id.
     const first = !stream.opened;
     if (first) {
@@ -534,6 +561,7 @@
   // but a 200 (`CLOSED`), so the client reopens that one. It reports a page navigating away the
   // same way, before `pagehide`: the reopen waits in a timer, which `pagehide` cancels.
   function onError(stream) {
+    stream.drops += 1;
     end(stream);
     // A retry's request goes out after the `retry:` delay, and nothing more is fired until `open`.
     if (stream.es.readyState !== EventSource.CLOSED) {
@@ -628,6 +656,116 @@
     for (const ref of refsOf(back.filter((el) => el.hasAttribute("data-lf-stale")))) refreshRef(ref);
   }
 
+  // Verify mode (client.md#verify-mode): one check every 60 s while the tab is visible. A check
+  // whose versions differ waits T (acceptance.md#the-freshness-invariant), then for an id of its
+  // stream more than CATCH_UP_MARGIN past the fetched render, which on a healthy stream comes
+  // within HEARTBEAT_SECONDS + LIVENESS_INTERVAL + CATCH_UP_MARGIN of the fetch; 5 s after that,
+  // the system isn't healthy and the check is discarded. Both constants are the server's.
+  const VERIFY_EVERY = 60_000;
+  const T = 15_000;
+  const CATCH_UP_MARGIN = 5000;
+  const LIVENESS_INTERVAL = 10_000;
+  const VERIFY_LIMIT = Number(config.lfHeartbeat) * 1000 + LIVENESS_INTERVAL + CATCH_UP_MARGIN + 5000;
+  // The check that waits (step 4), which holds the turns; the check fetched last, whose answer
+  // alone goes on, so a fetch that never answers holds nothing; and the refs checked this round.
+  let check = null;
+  let lastCheck = null;
+  const round = new Set();
+
+  // Whether the stream subscribes the ref: in its URL, within the cap, and not named in its warning.
+  function subscribes(stream, ref) {
+    const index = stream.refs.indexOf(ref);
+    return index !== -1 && index < refCap && !stream.named.has(ref);
+  }
+
+  function verifyTurn() {
+    setTimeout(verifyTurn, VERIFY_EVERY);
+    if (check !== null || document.visibilityState !== "visible") return;
+    const stream = current;
+    if (stream === null || stream.es.readyState !== EventSource.OPEN) return;
+    const candidates = wrappers().filter(
+      (el) =>
+        el.hasAttribute("data-lf-version") &&
+        !el.hasAttribute("data-lf-stale") &&
+        subscribes(stream, refOf(el)) &&
+        !busy(refOf(el)),
+    );
+    if (!candidates.length) return;
+    let el = candidates.find((candidate) => !round.has(refOf(candidate)));
+    if (el === undefined) {
+      round.clear();
+      el = candidates[0];
+    }
+    round.add(refOf(el));
+    verify(el, stream);
+  }
+
+  async function verify(el, stream) {
+    const c = {
+      ref: refOf(el),
+      recorded: el.getAttribute("data-lf-version"),
+      stream,
+      drops: stream.drops,
+      sent: performance.now(),
+      fresh: null,
+      after: null,
+      waited: false,
+      timers: [],
+    };
+    lastCheck = c;
+    let fresh = null;
+    try {
+      // Outside htmx: nothing is swapped, and the ref's refresh state is untouched.
+      const response = await fetch(el.getAttribute("hx-get"), { credentials: "same-origin" });
+      if (response.status === 200 && response.headers.get("LF-Response") === "1") {
+        // Parsed as htmx parses it, so a `<tr>` wrapper survives.
+        const template = document.createElement("template");
+        template.innerHTML = (await response.text()).trim();
+        fresh = template.content.querySelector(WRAPPER);
+      }
+    } catch {
+      fresh = null;
+    }
+    // Anything but a marked 200 ends the check: the refresh path handles gone and failing fragments.
+    if (lastCheck !== c || fresh === null || fresh.getAttribute("data-lf-version") === c.recorded) return;
+    check = c;
+    c.fresh = fresh.getAttribute("data-lf-version");
+    c.after = Number(fresh.dataset.lfAt) + CATCH_UP_MARGIN;
+    c.timers.push(
+      setTimeout(() => {
+        c.waited = true;
+        verdict(c);
+      }, T),
+      setTimeout(() => finishCheck(c), VERIFY_LIMIT - (performance.now() - c.sent)),
+    );
+  }
+
+  function finishCheck(c) {
+    for (const timer of c.timers) clearTimeout(timer);
+    if (check === c) check = null;
+  }
+
+  // Once T is over, at each id: discarded if the stream dropped or was replaced, or no longer
+  // subscribes the ref; reported once an id has passed the render, if the ref still shows the
+  // recorded version and the refresh path has nothing under way for it.
+  function verdict(c) {
+    if (c === null || check !== c || !c.waited) return;
+    if (c.stream.drops !== c.drops || !subscribes(c.stream, c.ref)) {
+      finishCheck(c);
+      return;
+    }
+    if (!(c.stream.id > c.after)) return;
+    finishCheck(c);
+    const els = elementsFor(c.ref);
+    if (busy(c.ref) || els.some((el) => el.hasAttribute("data-lf-stale"))) return;
+    if (!els.some((el) => el.getAttribute("data-lf-version") === c.recorded)) return;
+    const wait = Math.round((performance.now() - c.sent) / 1000);
+    console.error(
+      `${PREFIX} verify mode: ${c.ref} still shows version ${c.recorded} ${wait} s after a fresh render ` +
+        `showed ${c.fresh}; the cause is a write that didn't call refresh(), or a bug in the package`,
+    );
+  }
+
   let started = false;
 
   function start() {
@@ -663,6 +801,7 @@
       if (event.persisted) open();
     });
     open();
+    if ("lfVerify" in config) setTimeout(verifyTurn, VERIFY_EVERY);
   }
 
   // A deferred script whose tag comes before htmx's runs first, with readyState already

@@ -24,6 +24,7 @@ from django.urls import include
 from django.urls import path
 
 import django_live_fragments
+from django_live_fragments import conf
 
 if TYPE_CHECKING:
     from django.test import RequestFactory
@@ -192,3 +193,21 @@ def test_the_clients_url_budget_is_the_specs() -> None:
 
     assert row is not None
     assert [constant.replace("_", "") for constant in constants] == [row[1].replace(",", "")]
+
+
+@pytest.mark.spec("client.md#verify-mode")
+def test_the_clients_verify_wait_and_bound_are_the_specs() -> None:
+    """T, which a check waits, is acceptance.md's; `CATCH_UP_MARGIN` and `LIVENESS_INTERVAL`,
+    which the healthy-stream bound adds to the heartbeat, are `conf.py`'s."""
+    acceptance = (SETTINGS.parent / "acceptance.md").read_text(encoding="utf-8")
+    t = re.search(r"within \*\*T = ([0-9]+) s\*\*", acceptance)
+    script = CLIENT.read_text(encoding="utf-8")
+
+    def constant(name: str) -> list[int]:
+        found = re.findall(rf"^\s*const {name} = ([0-9_]+);", script, re.MULTILINE)
+        return [int(value.replace("_", "")) for value in found]
+
+    assert t is not None
+    assert constant("T") == [int(t[1]) * 1000]
+    assert constant("CATCH_UP_MARGIN") == [round(conf.CATCH_UP_MARGIN * 1000)]
+    assert constant("LIVENESS_INTERVAL") == [round(conf.LIVENESS_INTERVAL * 1000)]

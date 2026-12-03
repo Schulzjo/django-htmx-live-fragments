@@ -1,6 +1,6 @@
 {% extends "testapp/base.html" %}{% load live_fragments %}
 {% block title %}Live{% endblock %}
-{% block head %}{% live_fragments_js %}{% endblock %}
+{% block head %}{% live_fragments_js verify=verify %}{% endblock %}
 {% block body_attributes %}{% if boost %} hx-boost="true"{% endif %}{% endblock %}
 {% block body %}
 <div id="notes">{% for pk in notes %}<div class="note">{% live_fragment "testapp.note" key=pk %}</div>{% endfor %}</div>
