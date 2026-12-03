@@ -60,15 +60,21 @@ notify() {
   osascript -e "display notification \"$msg\" with title \"auto-run\"" >/dev/null 2>&1 || true
   log "notify: $1"
 }
-agent() { claude agents --json 2>/dev/null | jq -r --arg id "$1" ".[] | select(.id == \$id) | .$2" ; }
+# Under `set -e` and `pipefail`, a look at the session that fails ends the run, with no line
+# in the log, while the session goes on alone: each look below gives an empty answer instead
+# (`claude agents` fails while the background service restarts for an upgrade), and any
+# other failure is logged and told.
+trap 'notify "The driver failed at line $LINENO ($BASH_COMMAND) and stopped: the session goes on alone"' ERR
+agent() { claude agents --json 2>/dev/null | jq -r --arg id "$1" ".[] | select(.id == \$id) | .$2" || true; }
 outcome() { [ -f "$STATUS" ] && jq -r '.outcome // empty' "$STATUS" 2>/dev/null || true; }
-plain_logs() { claude logs "$1" 2>/dev/null | sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' | tail -c 20000; }
+plain_logs() { claude logs "$1" 2>/dev/null | sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' | tail -c 20000 || true; }
 
 # When session $1 or one of its subagents last wrote to its transcript, in epoch seconds.
 # `claude logs` can't tell: it redraws the status line while the session only waits.
+# The subagents' folder $1/ only exists once one ran, and `find` fails on a missing path.
 TRANSCRIPTS="$HOME/.claude/projects/$(sed 's/[^A-Za-z0-9-]/-/g' <<<"$ROOT")"
 last_write() {
-  find "$TRANSCRIPTS/$1.jsonl" "$TRANSCRIPTS/$1" -type f -exec stat -f %m {} + 2>/dev/null | sort -n | tail -1
+  { find "$TRANSCRIPTS/$1.jsonl" "$TRANSCRIPTS/$1" -type f -exec stat -f %m {} + 2>/dev/null || true; } | sort -n | tail -1
 }
 
 # Seconds until the reset a usage-limit message names ("resets 5:40pm"), or LIMIT_WAIT.
