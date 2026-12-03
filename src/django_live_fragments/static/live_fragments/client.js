@@ -469,15 +469,36 @@
     return a.length === others.size && a.every((ref) => others.has(ref));
   };
 
+  // A history restore brings back elements as old as their snapshot, which no request the
+  // client saw rendered. `htmx:historyRestore` arms the handover, and the next DOM change that
+  // brings fragment elements in runs it, with them: with view transitions, htmx 2.0.5 and
+  // later fire the event before the swap.
+  let restoring = false;
+  let restored = new Set();
+  const arrived = (records) =>
+    records.flatMap((record) =>
+      [...record.addedNodes]
+        .filter((node) => node instanceof Element)
+        .flatMap((node) => [...(node.matches(WRAPPER) ? [node] : []), ...node.querySelectorAll(WRAPPER)]),
+    );
+
   // The fragment set, recomputed after any DOM change: the refs a stream's URL would carry now,
   // so a ref left out to fit the budget is not in it. A set that becomes empty closes the
-  // stream, one that stops being empty opens one, and one that changed hands it over.
+  // stream, one that stops being empty opens one, and one that changed, or was restored from
+  // history, hands it over.
   function onDomChange() {
+    // Run even when the wrappers that spent the arming were swapped out again meanwhile:
+    // `since` is computed from what is on the page now.
+    const armed = restored.size > 0;
+    const back = wrappers().filter((el) => restored.has(el));
+    restored = new Set();
     const refs = plan().kept;
     const latest = pending ?? current;
     if (!refs.length) closeAll();
     else if (latest === null) open();
-    else if (!sameRefs(refs, latest.refs)) handover();
+    else if (armed || !sameRefs(refs, latest.refs)) handover();
+    // The snapshot kept the mark, and nothing guarantees a retry is still pending for it.
+    for (const ref of refsOf(back.filter((el) => el.hasAttribute("data-lf-stale")))) refreshRef(ref);
   }
 
   let started = false;
@@ -490,10 +511,24 @@
       return;
     }
     let debounce = null;
-    new MutationObserver(() => {
+    new MutationObserver((records) => {
+      // Once armed, every wrapper that arrives before the run counts as restored: a view
+      // transition's swap can come after the change that spent the arming.
+      if (restoring || restored.size) {
+        const found = arrived(records);
+        if (found.length) restoring = false;
+        for (const el of found) restored.add(el);
+      }
       clearTimeout(debounce);
       debounce = setTimeout(onDomChange, 50);
     }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-lf-gone"] });
+    document.addEventListener(
+      "htmx:historyRestore",
+      () => {
+        restoring = true;
+      },
+      true,
+    );
     // A page that leaves, or enters the back/forward cache, closes its stream; one that comes
     // back from the cache has none, and no DOM change to announce it.
     window.addEventListener("pagehide", closeAll);
