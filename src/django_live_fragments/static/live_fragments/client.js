@@ -277,6 +277,28 @@
   // refs dropped over its cap, and every ref until one comes.
   let refCap = Infinity;
 
+  // The handover that retries refs whose server code raised at connect comes after a random 1
+  // to 10 s, doubled per consecutive stream that reported such refs, up to 5 minutes.
+  const FAILED_FIRST = [1000, 10_000];
+  const FAILED_CAP = 300_000;
+  let reports = 0;
+  let failedRetry = null;
+
+  // A stream reports failed refs in the warning after its first frame, or never: its first
+  // event after that frame that is anything else, or its end before one, resets the count.
+  function judge(stream, failed) {
+    stream.frames += 1;
+    if (stream.frames === 1 || stream.judged) return;
+    stream.judged = true;
+    if (!failed) reports = 0;
+  }
+
+  function end(stream) {
+    if (stream.judged) return;
+    stream.judged = true;
+    reports = 0;
+  }
+
   // The stream the page would open now: its URL, the refs it carries and those left out, its
   // `since`, and `mine`, the elements of the refs the server will subscribe. Only those can be
   // new to it: an element whose ref is left out stays as new as it was, until a change lets it in.
@@ -305,7 +327,18 @@
     const covers = mine.map((el) => [refOf(el), tokenOf(el)]);
     const subscribed = new Set(mine);
     const outs = els.filter((el) => !subscribed.has(el)).map(tokenOf);
-    const stream = { es: new EventSource(url), refs: kept, since, covers, outs, opened: false, heard: 0, watch: null };
+    const stream = {
+      es: new EventSource(url),
+      refs: kept,
+      since,
+      covers,
+      outs,
+      opened: false,
+      heard: 0,
+      watch: null,
+      frames: 0,
+      judged: false,
+    };
     const es = stream.es;
     listen(stream);
     es.addEventListener("open", () => onOpen(stream));
@@ -317,6 +350,11 @@
     }
     for (const type of ["open", "heartbeat", "refresh", "refresh-all", "rotate", "warning"]) {
       es.addEventListener(type, () => listen(stream));
+    }
+    for (const type of ["heartbeat", "refresh", "refresh-all", "rotate", "warning"]) {
+      es.addEventListener(type, (event) => {
+        judge(stream, type === "warning" && "failed_refs" in JSON.parse(event.data));
+      });
     }
     es.addEventListener("refresh", (event) => {
       const at = ++moment;
@@ -335,7 +373,22 @@
       if (stream === current) handover();
     });
     es.addEventListener("warning", (event) => {
-      const dropped = JSON.parse(event.data).dropped_refs;
+      const { dropped_refs: dropped, failed_refs: failed } = JSON.parse(event.data);
+      if (failed) {
+        const delay = Math.min(random(...FAILED_FIRST) * 2 ** reports, FAILED_CAP);
+        reports += 1;
+        console.error(
+          `${PREFIX} the server's code raised for ${failed.length} refs at connect; they render but ` +
+            `won't refresh until a stream subscribes them, tried again in ${Math.round(delay / 1000)} s: ` +
+            failed.join(" "),
+        );
+        // The old stream stays open until the handover's is, so every other ref stays live.
+        clearTimeout(failedRetry);
+        failedRetry = setTimeout(() => {
+          failedRetry = null;
+          handover();
+        }, delay);
+      }
       if (dropped) {
         console.error(
           `${PREFIX} the stream dropped ${dropped} refs over its cap of refs per connection; ` +
@@ -364,6 +417,7 @@
   }
 
   function close(stream) {
+    end(stream);
     stream.es.close();
     clearTimeout(stream.watch);
     stream.watch = null;
@@ -384,14 +438,24 @@
 
   function onOpen(stream) {
     refusals = 0;
+    // Each connect, EventSource's own reconnect included, is a stream of its own to the server.
+    stream.frames = 0;
+    stream.judged = false;
     // EventSource's own reconnect opens it again; its retry resumes from its own last id.
-    if (stream.opened) return;
-    stream.opened = true;
-    // Its first frame will carry its since: a stream that dies before that resumes from it.
-    if (stream.since !== null) lastId = stream.since;
-    for (const token of stream.outs) covered.delete(token);
-    for (const [, token] of stream.covers) covered.add(token);
-    if (stream !== pending) return;
+    const first = !stream.opened;
+    if (first) {
+      stream.opened = true;
+      // Its first frame will carry its since: a stream that dies before that resumes from it.
+      if (stream.since !== null) lastId = stream.since;
+      for (const token of stream.outs) covered.delete(token);
+      for (const [, token] of stream.covers) covered.add(token);
+    }
+    // It tried every ref on the page, the failed ones included: its own warning arms the retry again.
+    if (!wrappers().some(isNew)) {
+      clearTimeout(failedRetry);
+      failedRetry = null;
+    }
+    if (!first || stream !== pending) return;
     // The handover: the old stream closes only once the new one is live.
     const old = current;
     current = stream;
@@ -408,6 +472,7 @@
   // but a 200 (`CLOSED`), so the client reopens that one. It reports a page navigating away the
   // same way, before `pagehide`: the reopen waits in a timer, which `pagehide` cancels.
   function onError(stream) {
+    end(stream);
     // A retry's request goes out after the `retry:` delay, and nothing more is fired until `open`.
     if (stream.es.readyState !== EventSource.CLOSED) {
       listen(stream);

@@ -142,7 +142,8 @@ class SalesChartB(SalesChart):
 
 
 class ProbeError(Exception):
-    """A probe's planned 500: the refresh view lets it propagate, unmarked."""
+    """A probe's planned 500, which the refresh view lets propagate, unmarked; or its planned
+    raise at a stream connect, which the stream reports in `failed_refs`."""
 
 
 def probe_key(key: str) -> str:
@@ -161,6 +162,9 @@ class ProbeFragment(LiveFragment):
     key_type = probe_key
 
     def allowed(self) -> bool:
+        if probes.raises(self.key):
+            msg = f"probe {self.key} is planned to raise at connect"
+            raise ProbeError(msg)
         return probes.planned_status(self.key) != HTTPStatus.FORBIDDEN
 
     def refresh_on(self) -> list[str]:

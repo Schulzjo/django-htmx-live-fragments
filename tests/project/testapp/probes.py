@@ -6,7 +6,9 @@ the plan's delay for that number, and sets the status the probe fragments then m
 real refresh view answer (`fragments.py`): 403 through `allowed()`, 404 through
 `key_type`, 500 by raising. Any other status the middleware answers itself, in front of the
 view, as an app's middleware or a rate limiter would: with `LF-Response: 1` when the plan
-says `mark`. A probe without a plan renders as any fragment does.
+says `mark`. On the stream path, the middleware numbers each connect that names a planned
+probe, and the plan's `raises` says whether the probe's `allowed()` raises in that connect.
+A probe without a plan renders as any fragment does.
 """
 
 from __future__ import annotations
@@ -40,6 +42,8 @@ if TYPE_CHECKING:
 # The statuses the refresh view answers for a probe; the middleware answers any other itself.
 VIEW_STATUSES = frozenset({HTTPStatus.OK, HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND, HTTPStatus.INTERNAL_SERVER_ERROR})
 REFRESH_PATH = re.compile(r"/_live/f/testapp\.probe(?:_row|_item)?/(?P<key>[A-Za-z0-9_-]+)/")
+STREAM_PATH = "/_live/stream/"
+STREAM_REF = re.compile(r"testapp\.probe(?:_row|_item)?:(?P<key>[A-Za-z0-9_-]+)")
 PAGE_LISTS = ("f", "row", "item")
 
 
@@ -62,6 +66,8 @@ class Plan:
     bare: bool = False
     # Whether the middleware's own answers carry `LF-Response: 1`, as the view's do.
     mark: bool = False
+    # By stream connect naming the probe, the last repeating: 1 when its `allowed()` raises.
+    raises: tuple[int, ...] = (0,)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -86,7 +92,10 @@ class Planned:
 _lock = threading.Lock()
 _plans: dict[str, Plan] = {}
 _requests: dict[str, int] = {}
+_connects: dict[str, int] = {}
 _current: contextvars.ContextVar[Planned | None] = contextvars.ContextVar("probe", default=None)
+# The probes whose `allowed()` raises in the stream connect being served.
+_raising: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar("raising", default=frozenset())
 
 
 def plan(key: str) -> Plan:
@@ -109,7 +118,28 @@ def planned_status(key: object) -> int:
     return current.status
 
 
+def raises(key: object) -> bool:
+    """Whether the probe `key`'s `allowed()` raises in the request being served."""
+    return key in _raising.get()
+
+
+def _connect(request: HttpRequest) -> None:
+    """Numbers this stream connect for each planned probe it names, and sets those that raise."""
+    keys = {match["key"] for ref in request.GET.getlist("f") if (match := STREAM_REF.fullmatch(ref))}
+    raising = set()
+    with _lock:
+        for key in keys & _plans.keys():
+            n = _connects[key] = _connects.get(key, 0) + 1
+            steps = _plans[key].raises
+            if steps[min(n, len(steps)) - 1]:
+                raising.add(key)
+    _raising.set(frozenset(raising))
+
+
 def _start(request: HttpRequest) -> Planned | None:
+    if request.path == STREAM_PATH:
+        _connect(request)
+        return None
     match = REFRESH_PATH.fullmatch(request.path)
     if match is None:
         return None
@@ -163,8 +193,8 @@ def _numbers(value: str) -> tuple[int, ...]:
 @require_POST
 def set_plan(request: HttpRequest, key: str) -> HttpResponse:
     """The probe `key`'s plan, from the form fields `statuses`, `delays` (comma-separated),
-    `children` (comma-separated keys), `button`, `target`, `link`, `topic`, and `bare` and
-    `mark` (any value); a field left out keeps its default."""
+    `children` (comma-separated keys), `button`, `target`, `link`, `topic`, `raises`
+    (comma-separated), and `bare` and `mark` (any value); a field left out keeps its default."""
     data = request.POST
     new = Plan(
         statuses=_numbers(data["statuses"]) if "statuses" in data else Plan.statuses,
@@ -176,10 +206,12 @@ def set_plan(request: HttpRequest, key: str) -> HttpResponse:
         topic=data.get("topic"),
         bare="bare" in data,
         mark="mark" in data,
+        raises=_numbers(data["raises"]) if "raises" in data else Plan.raises,
     )
     with _lock:
         _plans[key] = new
         _requests[key] = 0
+        _connects[key] = 0
     return HttpResponse("planned")
 
 
