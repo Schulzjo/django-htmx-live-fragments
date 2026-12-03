@@ -8,6 +8,7 @@ the page's streams asked for and received (`lf.streams`, `tests/browser/probes.p
 from __future__ import annotations
 
 import contextlib
+import json
 import time
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -22,6 +23,7 @@ from tests.workers import Worker
 from tests.workers import serve_options
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Iterator
     from pathlib import Path
     from typing import Any
@@ -36,6 +38,12 @@ HEARTBEAT_SECONDS = 1
 # with no heartbeat let through: the client replaces a stream silent for twice its heartbeat
 # (client.md#reconnecting), here only after 10 minutes.
 LONG_HEARTBEAT_SECONDS = 300
+# A failed-ref or came-back handover's delay: a random 1 to 10 s, doubled per consecutive
+# stream that reported failed refs, or on which a skipped ref came back, up to 5 minutes.
+FIRST_RETRY_MS = (1000, 10_000)
+RETRY_CAP_MS = 300_000
+# `Math.random` at each end of its range.
+RANDOM = {"low": 0.0, "high": 0.999}
 
 # Renders a fragment through the refresh view (`render`), and inserts it as an app's own JS
 # would (`insert`), its `data-lf-at` and those nested in it set to `at` if given.
@@ -196,3 +204,84 @@ def insert(page: Page, html: str, *, at: int | None = None, target: str = "#root
 def at_of(page: Page, key: str) -> int:
     found: str = page.evaluate("(key) => lf.W(key).dataset.lfAt", key)
     return int(found)
+
+
+def random_at(end: str) -> str:
+    return f"Math.random = () => {RANDOM[end]};"
+
+
+def retry_ms(end: str, streams: int) -> list[float]:
+    """Each failed-ref or came-back handover's delay after `streams` consecutive streams, `Math.random` at `end`."""
+    low, high = FIRST_RETRY_MS
+    first = low + RANDOM[end] * (high - low)
+    return [min(first * 2**n, RETRY_CAP_MS) for n in range(streams)]
+
+
+def warned(page: Page, index: int, timeout: float = SCRIPT_MS) -> dict[str, Any]:
+    """The first `event: warning` of stream `index`, once it has come, with its data parsed.
+    EventSource's own reconnect can bring a stream a second one."""
+    page.wait_for_function(
+        "(index) => lf.streams[index]?.frames.some((f) => f.type === 'warning')", arg=index, timeout=timeout
+    )
+    frame = next(frame for frame in streams(page)[index]["frames"] if frame["type"] == "warning")
+    return {**frame, "data": json.loads(frame["data"])}
+
+
+def created(page: Page, count: int, timeout: float = SCRIPT_MS) -> list[dict[str, Any]]:
+    page.wait_for_function("(count) => lf.streams.length >= count", arg=count, timeout=timeout)
+    return streams(page)
+
+
+def asked(page: Page) -> list[float]:
+    """Each delay the page's streams asked for while handling a warning."""
+    found: list[float] = page.evaluate("lf.timers.filter((t) => t.type === 'warning').map((t) => t.delay)")
+    return found
+
+
+def shows(page: Page, key: str, value: str, timeout: float = SCRIPT_MS) -> None:
+    page.wait_for_function(
+        "([key, value]) => lf.W(key)?.querySelector(':scope > .n')?.textContent === value",
+        arg=[key, value],
+        timeout=timeout,
+    )
+
+
+def frame_types(found: list[dict[str, Any]]) -> set[str]:
+    return {frame["type"] for stream in found for frame in stream["frames"]}
+
+
+class Answers:
+    """Answers the page's stream requests in order: a status refuses one as a proxy would, a
+    function gives an event stream's whole body from the request's URL, and `None`, or a
+    request past the list, reaches the worker."""
+
+    def __init__(self, page: Page, *answers: int | Callable[[str], str] | None) -> None:
+        self.answers = list(answers)
+        self.urls: list[str] = []
+        page.route(lambda url: urlsplit(url).path == STREAM_PATH, self._route)
+
+    def _route(self, route: Route) -> None:
+        count = len(self.urls)
+        self.urls.append(route.request.url)
+        answer = self.answers[count] if count < len(self.answers) else None
+        if answer is None:
+            route.continue_()
+        elif isinstance(answer, int):
+            route.fulfill(status=answer, body=HTTPStatus(answer).phrase)
+        else:
+            route.fulfill(status=HTTPStatus.OK, content_type="text/event-stream", body=answer(route.request.url))
+
+
+def first_frame_only(retry_ms: int, warning: dict[str, list[str]] | None = None) -> Callable[[str], str]:
+    """A stream that sends its first frame, whose id is the connect's `since`, then `warning`
+    if given, and ends; EventSource retries it after `retry_ms`."""
+
+    def body(url: str) -> str:
+        parts = urlsplit(url)
+        since = since_of({"url": f"{parts.path}?{parts.query}"})
+        frames = f"retry: {retry_ms}\nid: {since}\nevent: heartbeat\ndata: \n\n"
+        if warning is not None:
+            frames += f"event: warning\ndata: {json.dumps(warning)}\n\n"
+        return frames
+
+    return body

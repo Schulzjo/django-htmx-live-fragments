@@ -138,6 +138,8 @@ PAGE_HELPERS = r"""
     requests,
     streams,
     timers,
+    // The type of the frame a stream's listener is handling now, or null.
+    handling: () => handling,
     // The key of each refresh-view request sent so far, in order.
     refreshes: () => requests.map(keyOf).filter((key) => key !== null),
     refreshesOf: (key) => requests.filter((request) => keyOf(request) === key),
@@ -227,6 +229,7 @@ class Probes:
         bare: bool = False,
         mark: bool = False,
         raises: Iterable[int] = (),
+        skips: Iterable[int] = (),
     ) -> str:
         """A new probe's key, its plan set: one key per test, since the server is shared."""
         key = uuid.uuid4().hex
@@ -242,6 +245,7 @@ class Probes:
             bare=bare,
             mark=mark,
             raises=raises,
+            skips=skips,
         )
         return key
 
@@ -259,10 +263,11 @@ class Probes:
         bare: bool = False,
         mark: bool = False,
         raises: Iterable[int] = (),
+        skips: Iterable[int] = (),
     ) -> None:
         """Sets the probe's plan, and counts its requests and its connects from 0 again."""
         form: dict[str, str | float | bool] = {"children": ",".join(children)}
-        for field, numbers in (("statuses", statuses), ("delays", delays), ("raises", raises)):
+        for field, numbers in (("statuses", statuses), ("delays", delays), ("raises", raises), ("skips", skips)):
             if listed := ",".join(map(str, numbers)):
                 form[field] = listed
         texts = {"button": button, "target": target, "link": link, "topic": topic}

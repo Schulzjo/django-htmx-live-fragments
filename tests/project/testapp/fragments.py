@@ -165,6 +165,8 @@ class ProbeFragment(LiveFragment):
         if probes.raises(self.key):
             msg = f"probe {self.key} is planned to raise at connect"
             raise ProbeError(msg)
+        if probes.skips(self.key):
+            return False
         return probes.planned_status(self.key) != HTTPStatus.FORBIDDEN
 
     def refresh_on(self) -> list[str]:
