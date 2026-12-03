@@ -6,7 +6,6 @@ browser tests compare with what a page shows (docs/spec/acceptance.md#the-freshn
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from http import HTTPStatus
 from urllib.parse import urlencode
@@ -18,11 +17,9 @@ from django.test import Client
 
 from django_live_fragments import LiveFragment
 from django_live_fragments.fragments import registry
-from tests.browser import oracle
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
 from tests.project.testapp.models import Sale
-from tests.test_client_script import CLIENT
 
 INVARIANT = "acceptance.md#the-freshness-invariant"
 # The test project registers more fragments than this: the scan below reaches them.
@@ -128,11 +125,3 @@ def test_the_versions_endpoint_names_refs_the_request_may_not_see_as_gone() -> N
             "testapp.note:1": HTTPStatus.FORBIDDEN,
         },
     }
-
-
-def test_the_oracles_url_budget_is_the_clients() -> None:
-    # The oracle leaves out what the client would, which it computes with the client's budget.
-    found = re.search(r"const URL_BUDGET = (\d+);", CLIENT.read_text())
-
-    assert found is not None
-    assert int(found[1]) == oracle.URL_BUDGET

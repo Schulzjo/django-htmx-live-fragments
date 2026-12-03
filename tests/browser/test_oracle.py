@@ -10,6 +10,7 @@ to keep a stream from going silent.
 
 from __future__ import annotations
 
+import re
 import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -17,6 +18,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.browser.oracle import ORACLE_SETTINGS
+from tests.browser.oracle import URL_BUDGET
 from tests.browser.probes import SCRIPT_MS
 from tests.browser.probes import Probes
 from tests.browser.probes import open_page
@@ -30,6 +32,7 @@ from tests.browser.streams import render_probe
 from tests.browser.streams import served
 from tests.browser.streams import streams
 from tests.browser.streams import warned
+from tests.test_client_script import CLIENT
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -345,10 +348,8 @@ def test_every_open_page_is_checked(oracle: Oracle, probes: Probes) -> None:
 
 @pytest.mark.spec(INVARIANT)
 @pytest.mark.timeout(60)
-def test_refs_named_in_failed_refs_or_skipped_refs_are_compared_but_not_expected_checked(
-    oracle: Oracle, probes: Probes
-) -> None:
-    """Verify mode never picks them; the database comparison still covers them."""
+def test_refs_named_in_failed_refs_or_skipped_refs_are_not_expected_checked(oracle: Oracle, probes: Probes) -> None:
+    """Verify mode never picks them."""
     failed, skipped, control = probes.new(raises=[1]), probes.new(skips=[1]), probes.new()
     for key in (failed, skipped, control):
         probes.version(key, "v1")
@@ -358,8 +359,22 @@ def test_refs_named_in_failed_refs_or_skipped_refs_are_compared_but_not_expected
     assert oracle.findings() == []
     assert set(checks(probes.page)) == {f"/_live/f/testapp.probe/{control}/"}
 
-    probes.version(skipped, "v2")
+
+@pytest.mark.spec(INVARIANT)
+@pytest.mark.timeout(60)
+def test_refs_named_in_failed_refs_or_skipped_refs_are_compared(oracle: Oracle, probes: Probes) -> None:
+    """Each new stream names them again and the client refreshes them, so their refreshes
+    fail here: otherwise the page would legitimately show the new version."""
+    error = [HTTPStatus.INTERNAL_SERVER_ERROR]
+    failed, skipped = probes.new(raises=[1], statuses=error), probes.new(skips=[1], statuses=error)
+    for key in (failed, skipped):
+        probes.version(key, "v1")
+    open_page(probes, f=[failed, skipped], verify="1")
+    assert warned(probes.page, 0)["data"] == {"failed_refs": [ref(failed)], "skipped_refs": [ref(skipped)]}
+
     probes.version(failed, "v2")
+    probes.version(skipped, "v2")
+
     assert oracle.findings() == [
         f"/probes/: {ref(failed)} shows version 'v1'; the database has 'v2'",
         f"/probes/: {ref(skipped)} shows version 'v1'; the database has 'v2'",
@@ -494,3 +509,11 @@ def test_a_current_page_with_many_refs_passes(oracle: Oracle, probes: Probes) ->
 
     assert oracle.findings() == []
     assert set(checks(probes.page)) == {f"/_live/f/testapp.probe/{key}/" for key in keys}
+
+
+def test_the_oracles_url_budget_is_the_clients() -> None:
+    # The oracle leaves out what the client would, which it computes with the client's budget.
+    found = re.search(r"const URL_BUDGET = (\d+);", CLIENT.read_text())
+
+    assert found is not None
+    assert int(found[1]) == URL_BUDGET
