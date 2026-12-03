@@ -262,10 +262,13 @@ on the reviewer's mutant; for *missing*, the test. Rerun section 5.
 
 A **second pass** reviews only the diff of those fixes, with a new subagent. Fix what it
 finds when the fix is *wrong* in the code, or touches tests only (a *hollow* or *missing*
-finding), each test seen to fail on its mutant first. There is no third pass, so a fix of
-the code made for a second-pass finding is an **unreviewed fix**: name it in the report
-with the files and lines it changed, and, in auto mode, under the PR's heading in
-`.plans/auto/decisions.md` as "Unreviewed fix: <what it changed>, <file:lines>". A finding
+finding), each test seen to fail on its mutant first, and rerun section 5. A fix of the
+code made for a second-pass finding gets a **third pass**, with a new subagent, on that
+fix's diff alone: it asks for *wrong* findings only, in the code the fix changed and in
+what calls it or is called by it. Fix what it finds the same way. It is the last pass,
+so a fix of the code made for a third-pass finding is an **unreviewed fix**: name it in
+the report with the files and lines it changed, and, in auto mode, under the PR's heading
+in `.plans/auto/decisions.md` as "Unreviewed fix: <what it changed>, <file:lines>". A finding
 left unfixed goes into the PR description's *Notes* as "Review finding left unfixed: …",
 with a reason about the code or the risk, never about this process.
 
