@@ -64,8 +64,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # Installing a browser with its system packages can take five minutes, and Firefox runs the tier in about ten.
-    timeout-minutes: 25
+    # Installing a browser with its system packages can take five minutes, Firefox runs the
+    # tier in about seventeen, and the bus's fault rows add about seven, a minute of it a 60 s
+    # stall per server (tests/browser/test_fault_bus.py).
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
