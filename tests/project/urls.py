@@ -1,3 +1,4 @@
+from django.contrib import admin
 from django.contrib.staticfiles.views import serve
 from django.urls import URLPattern
 from django.urls import URLResolver
@@ -10,6 +11,7 @@ from tests.project.testapp import views
 
 urlpatterns: list[URLPattern | URLResolver] = [
     path("_live/", include("django_live_fragments.urls")),
+    path("admin/", admin.site.urls),
     path("harness/", views.harness),
     path("harness/process/", views.harness_process),
     path("listener/stop/", views.stop_listener),

@@ -11,8 +11,11 @@ USE_TZ = True
 ALLOWED_HOSTS = ["testserver", "127.0.0.1"]
 
 INSTALLED_APPS = [
+    # The board's `CardAdmin` (board/admin.py) runs in the real admin.
+    "django.contrib.admin",
     "django.contrib.contenttypes",
     "django.contrib.auth",
+    "django.contrib.messages",
     "django.contrib.sessions",
     "django.contrib.staticfiles",
     "django_live_fragments",
@@ -23,6 +26,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
     # Applies a browser test's plan to a probe fragment's refresh (testapp/probes.py).
     "tests.project.testapp.probes.probe_middleware",
 ]
@@ -58,6 +62,7 @@ TEMPLATES = [
             "context_processors": [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
                 "tests.project.testapp.context_processors.htmx",
             ],
         },
