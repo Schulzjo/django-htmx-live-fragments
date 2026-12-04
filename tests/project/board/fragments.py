@@ -1,0 +1,86 @@
+"""The board's fragments, autodiscovered by `apps.ready()`."""
+
+import re
+from functools import cached_property
+from typing import Any
+
+from django.db.models import QuerySet
+
+from django_live_fragments import LiveFragment
+from tests.project.board.models import Board
+from tests.project.board.models import Card
+from tests.project.board.models import boards_for
+from tests.project.board.topics import board_cards
+from tests.project.board.topics import card_content
+
+PER_PAGE = 2
+# A list's key: its board, which cards it shows, and its page (`7-open-p2`).
+LIST_KEY = re.compile(r"([0-9]{1,15})-(open|done|all)-p([1-9][0-9]{0,5})")
+
+
+class CardList(LiveFragment):
+    """A page of a board's cards, filtered by status and sorted by position. Its filter and
+    page live in its key, since its refresh receives no query string
+    (docs/spec/recipes.md#filtered-sorted-and-paginated-lists). Its cards are live items
+    (pattern B): a content edit publishes only the card's own topic."""
+
+    name = "board.card_list"
+    template = "board/_card_list.html"
+
+    def allowed(self) -> bool:
+        return self.board is not None
+
+    def refresh_on(self) -> list[str]:
+        return [board_cards(self.board.pk)]  # type: ignore[union-attr]
+
+    def context(self) -> dict[str, Any]:
+        return {"cards": list(self.cards)}
+
+    def version(self) -> str:
+        return ",".join(str(pk) for pk in self.cards.values_list("pk", flat=True))
+
+    @cached_property
+    def parsed(self) -> tuple[int, str, int] | None:
+        match = LIST_KEY.fullmatch(self.key or "")
+        if match is None:
+            return None
+        return int(match[1]), match[2], int(match[3])
+
+    @cached_property
+    def board(self) -> Board | None:
+        if self.parsed is None:
+            return None
+        return boards_for(self.request.user).filter(pk=self.parsed[0]).first()
+
+    @property
+    def cards(self) -> QuerySet[Card]:
+        _, view, number = self.parsed  # type: ignore[misc]
+        cards = self.board.cards.order_by("position", "pk")  # type: ignore[union-attr]
+        if view != "all":
+            cards = cards.filter(status=view)
+        start = (number - 1) * PER_PAGE
+        return cards[start : start + PER_PAGE]
+
+
+class BoardCard(LiveFragment):
+    """One card, refreshed on its own content (docs/spec/recipes.md#pattern-b-a-live-container-with-live-items)."""
+
+    name = "board.card"
+    template = "board/_card.html"
+    key_type = int
+
+    def allowed(self) -> bool:
+        return self.card is not None
+
+    def refresh_on(self) -> list[str]:
+        return [card_content(self.card.pk)]  # type: ignore[union-attr]
+
+    def context(self) -> dict[str, Any]:
+        return {"card": self.card}
+
+    def version(self) -> str:
+        return self.card.title  # type: ignore[union-attr]
+
+    @cached_property
+    def card(self) -> Card | None:  # used only on a single-card refresh; seeded at first paint
+        return Card.objects.filter(board__in=boards_for(self.request.user), pk=self.key).first()

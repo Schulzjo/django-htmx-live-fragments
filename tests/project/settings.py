@@ -17,6 +17,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django_live_fragments",
     "tests.project.testapp",
+    "tests.project.board",
 ]
 
 MIDDLEWARE = [
