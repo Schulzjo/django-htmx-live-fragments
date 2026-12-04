@@ -5,11 +5,14 @@ from functools import cached_property
 from http import HTTPStatus
 from typing import Any
 
+from django.db.models import Max
+
 from django_live_fragments import LiveFragment
 from tests.project.testapp import probes
 from tests.project.testapp import services
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
+from tests.project.testapp.models import Sale
 from tests.project.testapp.models import rooms_for
 from tests.project.testapp.topics import board_topic
 from tests.project.testapp.topics import note_topic
@@ -32,6 +35,9 @@ class NoteFragment(LiveFragment):
 
     def context(self) -> dict[str, Any]:
         return {"note": self.note}
+
+    def version(self) -> str:
+        return self.note.title  # type: ignore[union-attr]
 
     @cached_property
     def note(self) -> Note | None:
@@ -58,6 +64,10 @@ class NoteBoard(NoteFragment):
 
     def refresh_on(self) -> list[str]:
         return [board_topic(self.key)]  # type: ignore[arg-type]
+
+    def version(self) -> str:
+        # Nothing it shows of its own changes: its note is a fragment with a version of its own.
+        return str(self.key)
 
 
 class RoomBase(LiveFragment):
@@ -128,6 +138,11 @@ class SalesChart(LiveFragment):
             "series": [{"type": "line", "data": totals}],
         }
         return {"option": option, "data_id": f"chart-sales-{self.key}-data"}
+
+    def version(self) -> str:
+        # Sales are only ever added: their count and the last one's pk.
+        sales = Sale.objects.filter(report=self.key)
+        return f"{sales.count()}:{sales.aggregate(last=Max('pk'))['last']}"
 
 
 class SalesChartA(SalesChart):

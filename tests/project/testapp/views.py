@@ -14,6 +14,8 @@ from django.views.decorators.http import require_POST
 
 from django_live_fragments import conf
 from django_live_fragments.backends import get_backend
+from django_live_fragments.fragments import fragment_class
+from django_live_fragments.fragments import key_is_well_formed
 from tests import echarts
 from tests.project.testapp import services
 from tests.project.testapp.models import Note
@@ -37,6 +39,27 @@ def harness_process(request: HttpRequest) -> JsonResponse:
             "liveness_interval": conf.LIVENESS_INTERVAL,
         }
     )
+
+
+def versions(request: HttpRequest) -> JsonResponse:
+    """Each ref's version (`f`, repeatable) as the database gives it now to this request's user,
+    from a new instance's `allowed()` and `version()`, not from a render; a ref the request
+    may not see, `gone` with the status the refresh view would answer: the oracle's
+    comparison (docs/spec/acceptance.md#the-freshness-invariant)."""
+    found: dict[str, str | None] = {}
+    gone: dict[str, int] = {}
+    for ref in request.GET.getlist("f"):
+        name, colon, key = ref.partition(":")
+        cls = fragment_class(name)
+        if cls is None or (colon and not key_is_well_formed(cls, key)):
+            gone[ref] = HTTPStatus.NOT_FOUND
+            continue
+        fragment = cls(request, key if colon else None)
+        if not fragment.allowed():
+            gone[ref] = HTTPStatus.FORBIDDEN
+            continue
+        found[ref] = fragment.version()
+    return JsonResponse({"versions": found, "gone": gone})
 
 
 def room_page(request: HttpRequest, pk: int) -> HttpResponse:

@@ -71,6 +71,8 @@ class Plan:
     raises: tuple[int, ...] = (0,)
     # By stream connect naming the probe, the last repeating: 1 when its `allowed()` is false.
     skips: tuple[int, ...] = (0,)
+    # Whether a cache in front of the refresh view serves the probe's first 200 to every request after it.
+    cache: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -81,9 +83,24 @@ class Planned:
     status: int
     delay: int
     mark: bool
+    cache: bool
+
+    def store(self, response: HttpResponse) -> HttpResponse:
+        """Keeps the response of a caching probe's first 200."""
+        if self.cache and response.status_code == HTTPStatus.OK:
+            with _lock:
+                _cached.setdefault(self.key, response.content)
+        return response
 
     def answer(self) -> HttpResponse | None:
-        """The middleware's own response, for a status the view doesn't answer; else None."""
+        """The middleware's own response, for a status the view doesn't answer or a cached
+        render; else None."""
+        with _lock:
+            cached = _cached.get(self.key) if self.cache else None
+        if cached is not None:
+            response = HttpResponse(cached)
+            response["LF-Response"] = "1"
+            return response
         if self.status in VIEW_STATUSES:
             return None
         response = HttpResponse('<p class="foreign">answered in front of the view</p>', status=self.status)
@@ -97,6 +114,8 @@ _plans: dict[str, Plan] = {}
 _requests: dict[str, int] = {}
 _connects: dict[str, int] = {}
 _versions: dict[str, str] = {}
+# The body of each caching probe's first 200, which its later refresh-view requests get.
+_cached: dict[str, bytes] = {}
 _current: contextvars.ContextVar[Planned | None] = contextvars.ContextVar("probe", default=None)
 # The probes whose `allowed()` raises in the stream connect being served.
 _raising: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar("raising", default=frozenset())
@@ -176,6 +195,7 @@ def _start(request: HttpRequest) -> Planned | None:
         steps.statuses[min(n, len(steps.statuses)) - 1],
         steps.delays[min(n, len(steps.delays)) - 1],
         steps.mark,
+        steps.cache,
     )
     _current.set(planned)
     return planned
@@ -193,7 +213,8 @@ def probe_middleware(
                 await asyncio.sleep(planned.delay / 1000)
             if planned is not None and (answer := planned.answer()) is not None:
                 return answer
-            return await cast("Awaitable[HttpResponse]", get_response(request))
+            response = await cast("Awaitable[HttpResponse]", get_response(request))
+            return response if planned is None else planned.store(response)
 
         return middleware
 
@@ -203,7 +224,8 @@ def probe_middleware(
             time.sleep(planned.delay / 1000)
         if planned is not None and (answer := planned.answer()) is not None:
             return answer
-        return cast("HttpResponse", get_response(request))
+        response = cast("HttpResponse", get_response(request))
+        return response if planned is None else planned.store(response)
 
     return sync_middleware
 
@@ -216,7 +238,7 @@ def _numbers(value: str) -> tuple[int, ...]:
 def set_plan(request: HttpRequest, key: str) -> HttpResponse:
     """The probe `key`'s plan, from the form fields `statuses`, `delays` (comma-separated),
     `children` (comma-separated keys), `button`, `target`, `link`, `topic`, `raises` and
-    `skips` (comma-separated), and `bare` and `mark` (any value); a field left out keeps its
+    `skips` (comma-separated), and `bare`, `mark` and `cache` (any value); a field left out keeps its
     default."""
     data = request.POST
     new = Plan(
@@ -231,8 +253,10 @@ def set_plan(request: HttpRequest, key: str) -> HttpResponse:
         mark="mark" in data,
         raises=_numbers(data["raises"]) if "raises" in data else Plan.raises,
         skips=_numbers(data["skips"]) if "skips" in data else Plan.skips,
+        cache="cache" in data,
     )
     with _lock:
+        _cached.pop(key, None)
         _plans[key] = new
         _requests[key] = 0
         _connects[key] = 0

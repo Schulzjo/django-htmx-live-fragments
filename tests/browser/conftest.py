@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.browser.oracle import Oracle
 from tests.bus_fixtures import _steady_bus  # noqa: F401
 from tests.bus_fixtures import browser_proxy  # noqa: F401
 from tests.bus_fixtures import bus_name  # noqa: F401
@@ -26,6 +27,8 @@ from tests.workers import Worker
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from playwright.sync_api import BrowserContext
 
 # The servers of CI's `browser` job: a fault-injected test runs against both
 # (docs/spec/acceptance.md#fault-injection).
@@ -62,3 +65,10 @@ def bus_library(bus_name: str) -> str:  # noqa: F811 (the imported fixture, as a
     `valkey…`, else redis-py's. Both libraries on every server is the bus tier's axis; here
     a test runs once per server."""
     return "valkey" if bus_name.startswith("valkey") else "redis"
+
+
+@pytest.fixture
+def oracle(context: BrowserContext) -> Oracle:
+    """The freshness invariant's oracle on every page of the test's browser context: the test
+    ends its scenario with `oracle.check()` (`tests/browser/oracle.py`)."""
+    return Oracle(context)
