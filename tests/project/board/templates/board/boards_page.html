@@ -1,0 +1,6 @@
+{% extends "testapp/base.html" %}{% load live_fragments %}
+{% block title %}Boards{% endblock %}
+{% block head %}{% live_fragments_js verify=verify %}{% endblock %}
+{% block body %}
+{% for board in boards %}<section class="board">{% live_fragment container key=board.pk board=board %}</section>{% endfor %}
+{% endblock %}

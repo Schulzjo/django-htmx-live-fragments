@@ -1,0 +1,1 @@
+{% load live_fragments %}<table><tbody>{% for c in cards %}{% live_fragment "board.card_row" key=c.pk card=c %}{% endfor %}</tbody></table>
