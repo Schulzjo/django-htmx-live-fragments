@@ -6,6 +6,7 @@ from django.urls import include
 from django.urls import path
 from django.urls import re_path
 
+from tests.project.board import views as board
 from tests.project.testapp import probes
 from tests.project.testapp import views
 
@@ -17,6 +18,12 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("listener/stop/", views.stop_listener),
     path("oracle/versions/", views.versions),
     path("charts/", views.charts_page),
+    path("boards/", board.boards_page),
+    path("boards/new/", board.create_board),
+    path("boards/<int:pk>/cards/", board.create_card),
+    path("cards/<int:pk>/edit/", board.edit_card),
+    path("cards/<int:pk>/delete/", board.delete_card),
+    path("cards/<int:pk>/move/", board.move_card),
     path("live/", views.live_page),
     path("notes/", views.create_note),
     path("notes/<int:pk>/burst/", views.burst_note),

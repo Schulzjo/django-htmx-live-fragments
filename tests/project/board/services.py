@@ -44,3 +44,14 @@ def move_card(card: Card, to_board: Board) -> None:
         card.save(update_fields=["board"])
         refresh(board_cards(from_board.pk))
         refresh(board_cards(to_board.pk))
+
+
+def edit_listed_card(card: Card, **fields: Any) -> None:
+    """`edit_card` for a board shown in pattern A, whose list renders the cards' content: it
+    publishes the board's membership topic for every edit (recipes.md#the-services-for-a-list)."""
+    with transaction.atomic():
+        for name, value in fields.items():
+            setattr(card, name, value)
+        card.save(update_fields=list(fields))
+        refresh(card_content(card.pk))
+        refresh(board_cards(card.board_id))

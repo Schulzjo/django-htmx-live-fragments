@@ -84,3 +84,58 @@ class BoardCard(LiveFragment):
     @cached_property
     def card(self) -> Card | None:  # used only on a single-card refresh; seeded at first paint
         return Card.objects.filter(board__in=boards_for(self.request.user), pk=self.key).first()
+
+
+class BoardCards(LiveFragment):
+    """Pattern A: the list is one fragment, its cards plain markup
+    (docs/spec/recipes.md#pattern-a-the-list-is-one-fragment)."""
+
+    name = "board.cards"
+    template = "board/_cards.html"
+    key_type = int
+
+    def allowed(self) -> bool:
+        return self.board is not None
+
+    def refresh_on(self) -> list[str]:
+        return [board_cards(self.board.pk)]  # type: ignore[union-attr]
+
+    def context(self) -> dict[str, Any]:
+        return {"cards": self.cards}
+
+    def version(self) -> str:
+        return ",".join(f"{card.pk}:{card.title}" for card in self.cards)
+
+    @cached_property
+    def board(self) -> Board | None:
+        return boards_for(self.request.user).filter(pk=self.key).first()  # type: ignore[misc]
+
+    @cached_property
+    def cards(self) -> list[Card]:  # one batch query, for the render and its version alike
+        return list(self.board.cards.order_by("position"))  # type: ignore[union-attr]
+
+
+class LiveCards(BoardCards):
+    """Pattern B's container: it refreshes on membership, and each card is a live item that
+    refreshes on its own content (docs/spec/recipes.md#pattern-b-a-live-container-with-live-items)."""
+
+    name = "board.live_cards"
+    template = "board/_live_cards.html"
+
+    def version(self) -> str:
+        return ",".join(str(card.pk) for card in self.cards)
+
+
+class CardTable(LiveCards):
+    """Pattern B in a table: its template loops inside its own `<table><tbody>`."""
+
+    name = "board.card_table"
+    template = "board/_card_table.html"
+
+
+class CardRow(BoardCard):
+    """A card as a table row: its wrapper is the `<tr>`, its template only the cells."""
+
+    name = "board.card_row"
+    template = "board/_card_row.html"
+    tag = "tr"

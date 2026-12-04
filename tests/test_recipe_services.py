@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 
 SERVICES = "recipes.md#the-services-for-a-list"
 FILTERED = "recipes.md#filtered-sorted-and-paginated-lists"
+PATTERN_A = "recipes.md#pattern-a-the-list-is-one-fragment"
+PATTERN_B = "recipes.md#pattern-b-a-live-container-with-live-items"
 
 # A card as the list shows it: its own fragment's content (board/_card.html).
 SHOWN = re.compile(r'<span class="card">([^<]*)</span>')
@@ -224,6 +226,97 @@ def test_a_failing_write_outside_any_transaction_publishes_nothing(recording: Re
         calls[service]()
 
     assert recording.published == []
+
+
+@pytest.mark.spec(PATTERN_A)
+@pytest.mark.django_db
+@pytest.mark.parametrize(("field", "value"), [("title", "after"), ("position", 9)])
+def test_a_pattern_a_edit_also_publishes_the_board(decoys: None, field: str, value: object) -> None:
+    """In pattern A the list renders the cards' content, so its edit publishes the board's
+    membership topic for any field, once."""
+    from tests.project.board import services
+    from tests.project.board.models import Card
+    from tests.project.board.topics import board_cards
+    from tests.project.board.topics import card_content
+
+    todo = board("todo")
+    edited = card(todo, "before", position=1)
+
+    with mock.patch("tests.project.board.services.refresh") as refresh:
+        services.edit_listed_card(edited, **{field: value})
+
+    assert refresh.call_args_list == [mock.call(card_content(edited.pk)), mock.call(board_cards(todo.pk))]
+    assert getattr(Card.objects.get(pk=edited.pk), field) == value
+
+
+@pytest.mark.spec(PATTERN_A)
+@pytest.mark.django_db
+def test_a_pattern_a_edit_publishes_once_its_transaction_commits(
+    decoys: None, recording: RecordingBackend, django_capture_on_commit_callbacks: Capture
+) -> None:
+    from tests.project.board import services
+    from tests.project.board.topics import board_cards
+    from tests.project.board.topics import card_content
+
+    todo = board("todo")
+    edited = card(todo, "before")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        services.edit_listed_card(edited, title="after")
+        assert recording.published == []
+
+    assert recording.published == [card_content(edited.pk), board_cards(todo.pk)]
+
+
+@pytest.mark.spec(PATTERN_A)
+@pytest.mark.django_db(transaction=True)
+def test_a_pattern_a_edit_publishes_nothing_when_it_rolls_back(recording: RecordingBackend) -> None:
+    from tests.project.board import services
+    from tests.project.board.models import Card
+
+    todo = board("todo")
+    edited = card(todo, "before")
+
+    with transaction.atomic():
+        services.edit_listed_card(edited, title="rolled back")
+        transaction.set_rollback(True)
+    # With no transaction open, a refresh() reached before the write would publish at once.
+    with mock.patch.object(Card, "save", side_effect=IntegrityError("refused")), pytest.raises(IntegrityError):
+        services.edit_listed_card(Card.objects.get(pk=edited.pk), title="refused")
+
+    assert recording.published == []
+    assert Card.objects.get(pk=edited.pk).title == "before"
+
+
+@pytest.mark.spec(PATTERN_A)
+@pytest.mark.spec(PATTERN_B)
+@pytest.mark.django_db
+@pytest.mark.parametrize("container", ["board.cards", "board.live_cards", "board.card_table"])
+@pytest.mark.parametrize("cards", [1, 5])
+def test_a_list_renders_with_one_batch_query(
+    alice: User,
+    rf: RequestFactory,
+    django_assert_num_queries: Callable[..., AbstractContextManager[object]],
+    container: str,
+    cards: int,
+) -> None:
+    """Seeded with its board, a list's first paint is one query for all its cards, and each
+    live item is seeded from it: none queries its own card."""
+    todo = board("todo")
+    todo.members.add(alice)
+    titles = [f"card {n}" for n in range(cards)]
+    for position, title in enumerate(titles):
+        card(todo, title, position)
+    request = rf.get("/")
+    request.user = alice
+    template = engines["django"].from_string(
+        "{% load live_fragments %}{% live_fragment name key=board.pk board=board %}"
+    )
+
+    with django_assert_num_queries(1):
+        html = template.render({"name": container, "board": todo}, request)
+
+    assert re.findall(r'class="card">([^<]*)<', html) == titles
 
 
 @pytest.fixture
