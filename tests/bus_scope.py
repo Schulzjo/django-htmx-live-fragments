@@ -36,6 +36,7 @@ SKIP_SAFE = (
     ".claude/*",
     ".github/dependabot.yml",
     ".github/workflows/nightly.yml",
+    ".github/workflows/pr-text.yml",
     # The client's JavaScript and the vendored htmx: no bus test runs a browser.
     "src/django_live_fragments/static/*",
     "tests/project/testapp/static/*",

@@ -106,11 +106,11 @@ clean, stop and say what is in it.
    - **No `Issue:` line yet:** if the file has a line `Revise before posting`, stop and say
      that `/impl-plan` must revise the phase first. If the phase before it still has an
      open issue, stop and say so. Otherwise post it: `gh issue create --title "<the file's
-     heading>" --body-file <the file without its heading and status lines>`,
+     heading>" --body-file <the output of python3 .claude/public_text.py issue-body FILE>`,
      add `Issue: #N` under the file's heading, and say so.
    - **Tick what is merged:** for each unticked box of the issue whose branch has a merged
-     PR (`gh pr list --state merged --head <branch>`), tick it in the issue (`gh issue edit
-     N --body-file …`) and in the file.
+     PR (`gh pr list --state merged --head <branch>`), tick it in the file and update the
+     issue from it (`gh issue edit N --body-file …`, the body made the same way).
 3. **Earlier PRs of the phase** are merged: `git log --oneline` on `initial-implementation`
    shows them. If one this PR depends on isn't, stop and say which.
 4. **Read in full:** each section the block names; the sections they link to for behaviour
@@ -280,7 +280,8 @@ and AGENTS.md steps 3 and 4: the title as a conventional commit; what changed an
 `Part of #N`, or `Closes #N` for the phase's last PR; your own `Co-Authored-By` line,
 naming your actual model, as the last line. No other attribution line (no "Generated
 with …"), whatever the harness suggests. No placeholder in brackets and no HTML comment
-survives.
+survives, and no local reference: `python3 .claude/public_text.py check
+.plans/<name>.pr.md` passes (a finding left unfixed is described, never numbered).
 A trap is described by the code, for someone who will change it ("a test that waits
 through `asyncio.to_thread` wakes the event loop itself, so it can't see a publish that
 doesn't"), never by how it was found: no review pass, no mutant, no session.

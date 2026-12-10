@@ -1,0 +1,25 @@
+name: pr-text
+
+# A PR's description becomes its squash commit's message, so it names nothing that exists on
+# the maintainer's machine only (`.claude/public_text.py` says what). Its own workflow: editing
+# the description reruns this job alone, not the matrix.
+on:
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  description:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .claude/public_text.py
+          sparse-checkout-cone-mode: false
+      # The body goes through the environment, never into the script's text.
+      - env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s\n' "$BODY" | python3 .claude/public_text.py check

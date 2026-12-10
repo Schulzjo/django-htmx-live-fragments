@@ -16,7 +16,8 @@ and leave worktrees behind. Read only; this procedure changes nothing.
 4. **Spikes:** in `.plans/phase-0-spikes.md`, the unticked spikes, and for each a
    `.plans/spike-<slug>.md` note or none.
 5. **Leftovers:** worktrees under `.plans/worktrees/` whose branch is merged or whose spike
-   is ticked; rows of `.reviews/ledger.md` still `deferred` though a merged PR names them.
+   is ticked; rows of `.reviews/ledger.md` still `deferred` though the `Local:` bullet of a merged
+   PR's block in `.plans/phase-*.md` names them.
 6. **An auto run:** `.plans/auto/status.json` and the last lines of `.plans/auto/run.log`,
    and whether `.plans/auto/lock` exists (a run is going on). A `held` or `blocked`
    outcome is what a session waits for (item 1 below: answer, or act, in the session the

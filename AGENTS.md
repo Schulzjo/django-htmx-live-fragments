@@ -97,7 +97,8 @@ new, later-dated file that supersedes the old one.
    description). Write it for someone reading `git log` in a year: what changed and why, a
    *Notes* block for trade-offs, rejected approaches and traps hit, links to the spec and
    decision files, `Closes #N`. About 5–20 lines; the template in `.github/` has the shape.
-   No placeholders in square brackets may survive, and no HTML comments: everything in the
+   No placeholders in square brackets may survive, no HTML comments, and nothing that
+   exists only on the maintainer's machine (see Conventions): everything in the
    description lands in `main`'s history.
 4. **When you write or update a PR description, end it with your own `Co-Authored-By`
    trailer**, naming your actual model (`Co-Authored-By: <Model name> <noreply@…>`). The
@@ -186,6 +187,14 @@ don't catch.
   options, the recommended one first with its reason in a line, each saying what it
   changes. A choice you made that nobody needs to decide is not a question; it goes into
   the plan or the PR's *Notes*.
+- **Public text names nothing that exists only on the maintainer's machine**: no path
+  into `.plans/` or `.reviews/`, no reviewer memory, no ledger or assumption ID (`F-078`,
+  `A-108`). Issues, PR descriptions and every tracked file but AGENTS.md and `.claude/`
+  (which describe the local workflow) say what the evidence showed instead. A phase file
+  keeps its local references in `Seeds:` and `Local:` bullets, which
+  `python3 .claude/public_text.py issue-body` drops when it posts the issue;
+  `python3 .claude/public_text.py check` checks any other text. A pre-commit hook checks
+  the tracked files, and the `pr-text` workflow each PR's description.
 - **Comments state a non-obvious present fact**, in the present tense, in one to three
   lines, and link to the spec or a decision when the reason is longer. No history ("used
   to", "was changed in"), no phase numbers: history goes in decision files and commit

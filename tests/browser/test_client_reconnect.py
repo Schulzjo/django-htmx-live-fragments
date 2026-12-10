@@ -467,7 +467,7 @@ def cached_page(
 ) -> Iterator[Page]:
     """A page of Chromium launched as `channel="chromium"` without `--disable-back-forward-cache`:
     Playwright's default Chromium, Firefox and WebKit never restore a page from the
-    back/forward cache (A-076)."""
+    back/forward cache."""
     browser = browser_type.launch(
         **{
             **browser_type_launch_args,

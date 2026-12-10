@@ -30,6 +30,7 @@ def _job(name: str) -> str:
         ["src/django_live_fragments/static/django_live_fragments/client.js"],
         ["tests/test_compatibility.py", "tests/test_template_tag.py"],
         [".github/workflows/nightly.yml"],
+        [".github/workflows/pr-text.yml"],
     ],
 )
 def test_a_change_the_bus_tier_never_loads_needs_none_of_it(paths: list[str]) -> None:
