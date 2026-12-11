@@ -57,3 +57,11 @@ repos:
         entry: uv run --frozen mypy
         pass_filenames: false
         types: [python]
+      # Public files name nothing that exists on the maintainer's machine only; AGENTS.md and
+      # .claude/ are exempt, since they describe that local workflow.
+      - id: public-text
+        name: no local-only references in public files
+        language: system
+        entry: python3 .claude/public_text.py check
+        files: ^(docs|src|tests|\.github)/|^(README|CHANGELOG)\.md$
+        types: [text]
