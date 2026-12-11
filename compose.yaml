@@ -1,4 +1,5 @@
-# The bus servers the bus tests run against, on the ports AGENTS.md names:
+# The bus servers the bus tests run against, and the database of the fault rows that cut
+# one off, on the ports AGENTS.md names:
 #   docker compose up -d --wait
 # Nothing is saved to disk: a restarted server is an empty one.
 services:
@@ -25,9 +26,23 @@ services:
       interval: 2s
       timeout: 2s
       retries: 15
+  # The database the fault rows cut a worker off from (tests/browser/test_fault_database.py),
+  # each test on a new database of its own (tests/postgres.py). Every other test uses SQLite.
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: lf
+      POSTGRES_PASSWORD: lf
+      POSTGRES_DB: lf
+    ports: ["127.0.0.1:16432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "lf"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
   # Between a test and a server: tests/toxiproxy.py makes each proxy through the API on
-  # 18474, listening on one of the ports 16400-16409, and reaches a bus server by its name
-  # and a worker on this host as host.docker.internal.
+  # 18474, listening on one of the ports 16400-16409, and reaches a bus server or the
+  # database by its name and a worker on this host as host.docker.internal.
   toxiproxy:
     image: ghcr.io/shopify/toxiproxy:2.12.0
     ports: ["127.0.0.1:18474:8474", "127.0.0.1:16400-16409:16400-16409"]

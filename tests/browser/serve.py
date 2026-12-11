@@ -3,7 +3,8 @@
 With no arguments it serves `MemoryBackend` on `:memory:`. `--backend`, `--backend-url` and
 `--settings` (more keys, as JSON) set `LIVE_FRAGMENTS`, `--liveness-interval` and
 `--last-published-ttl` the module constants `LIVENESS_INTERVAL` and `LAST_PUBLISHED_TTL`,
-and `--database` an SQLite file, migrated before serving, that several servers can share.
+and `--database` an SQLite file, or `--database-url` a PostgreSQL database, migrated before
+serving, that several servers can share.
 `--workers` serves one socket from that many processes, as `uvicorn --workers` does, and
 `--host` is the address bound. The server binds a port of its own choosing and prints it
 once it accepts connections (with `--workers`, once every process does), so no other
@@ -34,6 +35,7 @@ READY_SECONDS = 60
 # How the process that parses the arguments tells the processes that serve.
 LIVENESS_VARIABLE = "LF_TEST_LIVENESS_INTERVAL"
 TTL_VARIABLE = "LF_TEST_LAST_PUBLISHED_TTL"
+DATABASE_URL_VARIABLE = "LF_TEST_DATABASE_URL"
 SERVER_VARIABLE = "LF_TEST_SERVER_PID"
 ORPHAN_POLL_SECONDS = 0.5
 
@@ -103,6 +105,8 @@ def _configure(arguments: argparse.Namespace) -> None:
         os.environ["LF_TEST_LIVE_FRAGMENTS"] = json.dumps(live_fragments)
     if arguments.database is not None:
         os.environ["LF_TEST_DATABASE"] = arguments.database
+    if arguments.database_url is not None:
+        os.environ[DATABASE_URL_VARIABLE] = arguments.database_url
     if arguments.liveness_interval is not None:
         os.environ[LIVENESS_VARIABLE] = str(arguments.liveness_interval)
     if arguments.last_published_ttl is not None:
@@ -117,14 +121,18 @@ def main() -> None:
     parser.add_argument("--liveness-interval", type=float, help="the module constant LIVENESS_INTERVAL, in seconds")
     parser.add_argument("--last-published-ttl", type=float, help="the module constant LAST_PUBLISHED_TTL, in seconds")
     parser.add_argument("--database", help="an SQLite file for the default database, migrated before serving")
+    parser.add_argument("--database-url", help="a PostgreSQL database for the default one, migrated before serving")
     parser.add_argument("--workers", type=int, default=1, help="processes serving the one socket")
     parser.add_argument("--host", default="127.0.0.1", help="the address bound")
     arguments = parser.parse_args()
     threading.Thread(target=_exit_when_stdin_closes, daemon=True).start()
     _configure(arguments)
-    if arguments.database is not None:
+    if arguments.database is not None or arguments.database_url is not None:
         django.setup()
-        # The test app has no migrations: its tables are made from its models, as pytest-django does.
+        # The test apps have no migrations: their tables are made from their models, as
+        # pytest-django does, once the tables of the migrated apps they point to exist. A
+        # single `migrate` makes them first, which PostgreSQL refuses and SQLite doesn't check.
+        call_command("migrate", verbosity=0)
         call_command("migrate", run_syncdb=True, verbosity=0)
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

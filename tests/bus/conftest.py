@@ -10,6 +10,7 @@ from tests.bus_fixtures import bus_proxy  # noqa: F401
 from tests.bus_fixtures import bus_url  # noqa: F401
 from tests.bus_fixtures import restart_bus  # noqa: F401
 from tests.bus_fixtures import toxiproxy  # noqa: F401
+from tests.bus_fixtures import worker_database  # noqa: F401
 from tests.bus_fixtures import worker_options  # noqa: F401
 from tests.bus_fixtures import workers  # noqa: F401
 
