@@ -50,9 +50,11 @@ class Worker:
     """One uvicorn process serving the test project; `url` is its base URL, without a trailing slash.
 
     With no `backend`, it serves `MemoryBackend`, as `live_url` does, and with no `database`
-    on `:memory:`. With `processes`, that many processes serve its one port, as `uvicorn
-    --workers` does. Each line of its stderr is kept in `logged` and written to this
-    process's, so pytest shows what it logged with the test that failed.
+    (an SQLite file) or `database_url` (PostgreSQL) on `:memory:`. `proxy` is the Toxiproxy
+    proxy its bus connections go through, `database_proxy` its database connections'. With
+    `processes`, that many processes serve its one port, as `uvicorn --workers` does. Each
+    line of its stderr is kept in `logged` and written to this process's, so pytest shows
+    what it logged with the test that failed.
     """
 
     def __init__(  # noqa: PLR0913
@@ -62,11 +64,14 @@ class Worker:
         backend: str | None = None,
         backend_url: str | None = None,
         database: Path | None = None,
+        database_url: str | None = None,
         proxy: Proxy | None = None,
+        database_proxy: Proxy | None = None,
         processes: int = 1,
     ) -> None:
         self.name = name
         self.proxy = proxy
+        self.database_proxy = database_proxy
         self.arguments: list[str] = ["--host", HOST, "--workers", str(processes)]
         if backend is not None:
             self.arguments += ["--backend", backend]
@@ -74,6 +79,8 @@ class Worker:
             self.arguments += ["--backend-url", backend_url]
         if database is not None:
             self.arguments += ["--database", str(database)]
+        if database_url is not None:
+            self.arguments += ["--database-url", database_url]
         self.process: subprocess.Popen[str] | None = None
         self.url = ""
         self.logged: list[str] = []

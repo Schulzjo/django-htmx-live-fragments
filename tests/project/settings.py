@@ -2,6 +2,7 @@
 
 import json
 import os
+from urllib.parse import urlsplit
 
 from tests import htmx
 
@@ -33,7 +34,7 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = "tests.project.urls"
 
-DATABASES = {
+DATABASES: dict[str, dict[str, object]] = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         # A file, for servers that share one (tests/browser/serve.py): `:memory:` gives
@@ -46,6 +47,21 @@ DATABASES = {
         "NAME": ":memory:",
     },
 }
+# PostgreSQL instead, for a worker a test cuts off from its database through a proxy
+# (tests/postgres.py): `postgres://user:password@host:port/name`.
+if "LF_TEST_DATABASE_URL" in os.environ:
+    _database = urlsplit(os.environ["LF_TEST_DATABASE_URL"])
+    DATABASES["default"] = {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": _database.path.lstrip("/"),
+        "USER": _database.username,
+        "PASSWORD": _database.password,
+        "HOST": _database.hostname,
+        "PORT": _database.port,
+        # A connect through a proxy that is down fails at once; this bounds one that hangs,
+        # far inside the client's 30 s wait for a refresh.
+        "OPTIONS": {"connect_timeout": 5},
+    }
 
 STATIC_URL = "static/"
 

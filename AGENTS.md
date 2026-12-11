@@ -18,9 +18,10 @@ uv run playwright install                # once: the browsers the browser tests 
 uv run pytest -m browser                 # the browser tests, in Chromium
 uv run pytest -m browser --browser firefox --browser webkit    # in the other engines
 uv run pytest -m browser tests/browser/test_harness.py         # one file: -m browser is always needed
-docker compose up -d --wait              # Redis 7, Redis 8, Valkey 8 and Toxiproxy, for the bus tests
+docker compose up -d --wait              # Redis 7, Redis 8, Valkey 8, PostgreSQL and Toxiproxy, for the bus tests
 export LF_TEST_BUS_URLS=redis7=redis://127.0.0.1:16377/0,redis8=redis://127.0.0.1:16378/0,valkey8=redis://127.0.0.1:16388/0
 export LF_TEST_TOXIPROXY=http://127.0.0.1:18474
+export LF_TEST_POSTGRES=postgres://lf:lf@127.0.0.1:16432/lf   # for the browser tests that cut the database off
 uv run pytest -m bus                     # the bus tests; skipped while the variable is unset
 uv run pytest -m browser                 # with these variables, also the fault-injected browser tests
 export LF_TEST_WORKER_HOST=0.0.0.0       # for those, under Linux's Docker: it reaches a worker only on an interface

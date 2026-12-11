@@ -65,9 +65,10 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # Installing a browser with its system packages can take five minutes, Firefox runs the
-    # tier in about seventeen, and the bus's fault rows add about seven, a minute of it a 60 s
-    # stall per server (tests/browser/test_fault_bus.py).
-    timeout-minutes: 40
+    # tier in about seventeen, the bus's fault rows add about seven, a minute of it a 60 s
+    # stall per server (tests/browser/test_fault_bus.py), and the database's about thirteen,
+    # 2 minutes of outage per row and server (tests/browser/test_fault_database.py).
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +79,7 @@ jobs:
     # The fault-injected browser tests run against Redis and Valkey, with Toxiproxy between
     # the workers and the bus and between the browser and a worker
     # (docs/spec/acceptance.md#fault-injection); tests/browser/conftest.py names the servers.
+    # The database's rows serve PostgreSQL through Toxiproxy too (tests/postgres.py).
     services:
       redis8:
         image: redis:8
@@ -87,6 +89,14 @@ jobs:
         image: valkey/valkey:8
         ports: ["16388:6379"]
         options: --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: lf
+          POSTGRES_PASSWORD: lf
+          POSTGRES_DB: lf
+        ports: ["16432:5432"]
+        options: --health-cmd "pg_isready --username lf" --health-interval 2s --health-timeout 2s --health-retries 15
       # Reaches a worker on the runner as host.docker.internal, which only an address other
       # than the loopback serves: LF_TEST_WORKER_HOST below.
       toxiproxy:
@@ -97,6 +107,7 @@ jobs:
       LF_TEST_HTMX: ${{ matrix.htmx }}
       LF_TEST_BUS_URLS: redis8=redis://127.0.0.1:16378/0,valkey8=redis://127.0.0.1:16388/0
       LF_TEST_TOXIPROXY: http://127.0.0.1:18474
+      LF_TEST_POSTGRES: postgres://lf:lf@127.0.0.1:16432/lf
       LF_TEST_WORKER_HOST: 0.0.0.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

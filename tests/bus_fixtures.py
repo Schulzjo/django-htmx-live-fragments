@@ -8,7 +8,9 @@ HTTP API, which reaches each server by its name, on port 6379, as compose and CI
 services (`tests/toxiproxy.py`). `workers` serves the test project from two uvicorn
 processes (`tests/workers.py`), each its own origin, `origin` from two processes behind one,
 `browser_proxy` puts a proxy in front of a worker, and `restart_bus` restarts a server with
-`docker`, which the tier that uses it needs on the `PATH`.
+`docker`, which the tier that uses it needs on the `PATH`. `postgres_database` is a new
+database on the PostgreSQL server `LF_TEST_POSTGRES` names (`tests/postgres.py`), which a
+test module gives `workers` by overriding `worker_database` with `postgres_databases`.
 """
 
 from __future__ import annotations
@@ -18,11 +20,13 @@ import os
 import subprocess
 import time
 from typing import TYPE_CHECKING
+from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
 import redis
 
+from tests import postgres
 from tests import toxiproxy as toxiproxy_api
 from tests.pubsub_backends import FORCED
 from tests.workers import Worker
@@ -33,6 +37,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 VARIABLE = "LF_TEST_BUS_URLS"
+# `Worker`'s arguments that say which database it serves.
+Served = dict[str, Any]
 
 
 def _servers() -> dict[str, str]:
@@ -130,19 +136,62 @@ def worker_options() -> list[str]:
     return []
 
 
+@pytest.fixture(scope="session")
+def postgres_server() -> str:
+    """The URL of the PostgreSQL server, cleared of the databases a killed run left behind."""
+    url = os.environ.get(postgres.VARIABLE, "")
+    if not url:
+        _missing(f"{postgres.VARIABLE} is unset: run `docker compose up -d` and set it as AGENTS.md shows")
+    postgres.drop_leftovers(url)
+    return url
+
+
+@pytest.fixture
+def postgres_database(postgres_server: str) -> Iterator[str]:
+    """The URL of a new, empty database on the PostgreSQL server, dropped after the test."""
+    url = postgres.create_database(postgres_server)
+    try:
+        yield url
+    finally:
+        postgres.drop_database(url)
+
+
+@pytest.fixture
+def postgres_databases(postgres_database: str, toxiproxy: toxiproxy_api.Toxiproxy) -> Iterator[Callable[[], Served]]:
+    """`worker_database` on PostgreSQL: each worker reaches the test's database through a proxy
+    of its own (`Worker.database_proxy`), so that one worker can be cut off from it alone. The
+    proxies are removed after the test."""
+    with contextlib.ExitStack() as cleanup:
+
+        def make() -> Served:
+            proxy = toxiproxy.create(upstream=postgres.UPSTREAM)
+            cleanup.callback(toxiproxy.delete, proxy)
+            return {"database_url": proxy.url_for(postgres_database), "database_proxy": proxy}
+
+        yield make
+
+
+@pytest.fixture
+def worker_database(tmp_path: Path) -> Callable[[], Served]:
+    """The database of each worker `workers` starts, as `Worker`'s arguments: one SQLite file
+    for both. A test module that cuts a worker off from its database overrides this fixture
+    with `postgres_databases`."""
+    database = tmp_path / "db.sqlite3"
+    return lambda: {"database": database}
+
+
 @pytest.fixture
 def workers(
     bus_proxies: Callable[[], toxiproxy_api.Proxy],
     bus_url: str,
     bus_library: str,
     worker_options: list[str],
-    tmp_path: Path,
+    worker_database: Callable[[], Served],
 ) -> Iterator[tuple[Worker, Worker]]:
-    """Two workers serving the test project from one SQLite file, each with `PubSubBackend`
-    through a proxy of its own to the bus server the test runs against, so that one
-    worker's bus connection can be faulted alone. They are stopped after the test, and
-    their proxies removed after that."""
-    database = tmp_path / "db.sqlite3"
+    """Two workers serving the test project from one database (`worker_database`), each with
+    `PubSubBackend` through a proxy of its own to the bus server the test runs against, so
+    that one worker's bus connection can be faulted alone. They are stopped after the test,
+    and their proxies removed after that."""
     started: list[Worker] = []
     # Every step of the cleanup runs, also after one raises: last in, first out, so each
     # proxy is healed before its worker stops.
@@ -150,11 +199,13 @@ def workers(
         for name in ("a", "b"):
             proxy = bus_proxies()
             worker = Worker(
-                name, backend=FORCED[bus_library], backend_url=proxy.url_for(bus_url), database=database, proxy=proxy
+                name, backend=FORCED[bus_library], backend_url=proxy.url_for(bus_url), proxy=proxy, **worker_database()
             )
             worker.arguments += worker_options
             cleanup.callback(worker.stop)
             cleanup.callback(proxy.heal)
+            if worker.database_proxy is not None:
+                cleanup.callback(worker.database_proxy.heal)
             # One after the other: the first migrates the file, and the second finds it done.
             worker.start()
             started.append(worker)
