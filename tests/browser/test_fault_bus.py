@@ -69,7 +69,8 @@ SLACK_SECONDS = 3
 # Long enough for a frame the fault wrongly let through to arrive.
 QUIET_MS = 1000
 CLOCK_BEHIND = 1.5
-# Past the 32 MB of confirmations one SUBSCRIBE of them all would queue (F-133).
+# Past the 32 MB of confirmations one SUBSCRIBE of them all would queue, which the bus
+# answers by closing the connection (docs/spec/backends.md#the-two-backends).
 MANY_TOPICS = 500_000
 LONG_LIVENESS_SECONDS = 30
 LOAD_MS = 120_000

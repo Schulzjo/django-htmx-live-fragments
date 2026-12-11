@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from typing import Any
 
 import pytest
 
@@ -40,6 +41,17 @@ def pytest_itemcollected(item: pytest.Item) -> None:
     # Every test under this directory is a browser test, marked or not: an unmarked one
     # would run in the server tier, where no browser is installed.
     item.add_marker(pytest.mark.browser)
+
+
+@pytest.fixture(scope="session")
+def browser_type_launch_args(browser_type_launch_args: dict[str, Any], browser_name: str) -> dict[str, Any]:
+    """Firefox closes every connection that receives nothing within 5 s of a network change,
+    and on Linux, `restart_bus`'s `docker restart` swaps a virtual interface on the browser's
+    own host: a quiet stream would end because of the harness, never in the scenario."""
+    if browser_name != "firefox":
+        return browser_type_launch_args
+    prefs = {**browser_type_launch_args.get("firefox_user_prefs", {}), "network.notify.changed": False}
+    return {**browser_type_launch_args, "firefox_user_prefs": prefs}
 
 
 @pytest.fixture(scope="session")
