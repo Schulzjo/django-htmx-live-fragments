@@ -26,7 +26,7 @@ pytestmark = [
 VIEW_TRANSITIONS = "htmx.config.globalViewTransitions = true;"
 # The first htmx that fires `htmx:historyRestore` before a view transition's swap.
 LATE_RESTORE_FROM = (2, 0, 5)
-# What Chromium and WebKit print themselves for a response with an error status (A-109).
+# What Chromium and WebKit print themselves for a response with an error status.
 RESOURCE_ERROR = "Failed to load resource"
 
 

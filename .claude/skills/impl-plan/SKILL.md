@@ -41,7 +41,10 @@ summary what moved and why.
 
 - **PRs** as a checklist, each `<prefix>/<slug>` by AGENTS.md's branch rules, with:
   the 1–3 sections it implements; the required tests it writes, by their row names; the
-  tier of each; the tooling it adds; seeds; notes. A PR is small enough to review in one
+  tier of each; the tooling it adds; seeds, in a `Seeds:` bullet; the ledger and
+  assumption IDs it settles, in a `Local:` bullet; notes. `Seeds:` and `Local:` are the
+  only places for a local path or ID: posting drops them (AGENTS.md, Conventions), so
+  everything else, notes and known risks included, reads without them. A PR is small enough to review in one
   sitting: as a guide, at most about 200 lines of code; tests may take as many lines as
   the rules need.
 - **Done when:** `--spec-report` shows a marked test for each of the phase's sections
@@ -82,4 +85,6 @@ Never post a new issue: `/impl-pr` posts a phase's issue when the phase's first 
 and the phase before it is closed. A phase whose file says `Revise before posting` loses
 that line when you revise it. A revised phase that is already posted (its file says
 `Issue: #N`) has its issue updated from the file once the maintainer approves the
-revision, `gh issue edit N --body-file …`, with its merged PRs ticked in the file.
+revision, `gh issue edit N --body-file …` with the output of `python3
+.claude/public_text.py issue-body <file>` (it exits 1 on a local reference left outside
+`Seeds:` and `Local:`: reword it), with its merged PRs ticked in the file.

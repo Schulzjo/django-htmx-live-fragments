@@ -82,7 +82,7 @@ SWAP_ALL = """htmx.config.responseHandling = [
 ];"""
 # A login page reached through a proxy's redirect: a 200 without the refresh view's mark.
 LOGIN_PAGE = '<form id="login"><input name="username"></form>'
-# The line Chromium and WebKit print for a 4xx themselves, whatever htmx does (A-109).
+# The line Chromium and WebKit print for a 4xx themselves, whatever htmx does.
 BROWSER_RESOURCE_LINE = "Failed to load resource"
 
 

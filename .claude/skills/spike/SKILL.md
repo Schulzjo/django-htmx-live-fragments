@@ -96,7 +96,8 @@ answer in chat, by the questions' numbers.
 
 When the maintainer accepts the note, in this session:
 
-- tick the spike's box in the issue (`gh issue edit N --body-file …`) and in the file;
+- tick the spike's box in the file, and update the issue from it (`gh issue edit N
+  --body-file …` with the output of `python3 .claude/public_text.py issue-body <file>`);
 - if the answer changes the spec, make the spec PR the maintainer agreed to, by AGENTS.md
   *How a change is made*, on a `docs/` branch from `initial-implementation`, with its
   decision file;
