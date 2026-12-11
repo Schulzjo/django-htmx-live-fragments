@@ -16,6 +16,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("harness/", views.harness),
     path("harness/process/", views.harness_process),
     path("listener/stop/", views.stop_listener),
+    path("listener/topics/", views.subscribe_topics),
     path("oracle/versions/", views.versions),
     path("charts/", views.charts_page),
     path("boards/", board.boards_page),

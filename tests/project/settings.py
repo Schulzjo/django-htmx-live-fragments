@@ -71,11 +71,20 @@ TEMPLATES = [
 
 # Errors and warnings go to stderr, where pytest shows them with the test that failed, also
 # from the server the browser tests run against. Django's default mails them when not DEBUG.
+# The package's lines carry their level, which a test of an `ERROR` line asserts.
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "handlers": {"stderr": {"class": "logging.StreamHandler"}},
-    "loggers": {"django": {"handlers": ["stderr"], "level": "WARNING"}},
+    "formatters": {"level": {"format": "%(levelname)s: %(message)s"}},
+    "handlers": {
+        "stderr": {"class": "logging.StreamHandler"},
+        "stderr_level": {"class": "logging.StreamHandler", "formatter": "level"},
+    },
+    "loggers": {
+        "django": {"handlers": ["stderr"], "level": "WARNING"},
+        # No level: it inherits the root's, which a test with `caplog` lowers.
+        "django_live_fragments": {"handlers": ["stderr_level"]},
+    },
 }
 
 # A process a test starts, such as a management command, is pointed at a bus this way.

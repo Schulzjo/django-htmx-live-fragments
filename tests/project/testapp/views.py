@@ -162,6 +162,20 @@ async def stop_listener(request: HttpRequest) -> HttpResponse:
     return HttpResponse("stopped")
 
 
+# The subscriptions `subscribe_topics` made, kept for the process's life.
+_held: list[object] = []
+
+
+@require_POST
+async def subscribe_topics(request: HttpRequest) -> HttpResponse:
+    """Subscribes `count` topics named `<prefix>:<n>` on this worker's backend, and keeps the
+    subscription, so the worker's listener serves them as it would its streams' topics."""
+    prefix = request.POST["prefix"]
+    topics = [f"{prefix}:{n}" for n in range(int(request.POST["count"]))]
+    _held.append(await get_backend().subscribe(topics))
+    return HttpResponse("subscribed")
+
+
 @require_POST
 def set_sales_permission(request: HttpRequest, username: str) -> HttpResponse:
     """Grants `username` `testapp.view_sale` when `allowed` is "1", else revokes it."""
