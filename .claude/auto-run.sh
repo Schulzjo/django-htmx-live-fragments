@@ -2,7 +2,8 @@
 # Runs `/impl-pr auto` PR after PR, each in a new background session with Remote Control on,
 # so each one shows in claude.ai/code and the Claude app while it runs. It goes on while each
 # PR merges by itself, and stops at the end of the phase, at a PR that can't merge on its own,
-# or when its budget is used. At a usage limit it waits for the reset and resumes the session.
+# or when its budget is used. At a usage limit it waits for the reset and resumes the session;
+# after an API error (a connection lost mid-response) it waits a little and resumes it.
 #
 # Run it from the main checkout, in a terminal left open (the Mac is kept awake meanwhile):
 #   .claude/auto-run.sh                        # at most 4 PRs, within the current phase
@@ -17,8 +18,15 @@ ACROSS_PHASES=0
 POLL=${AUTO_RUN_POLL:-60}            # seconds between looks at the session
 LIMIT_WAIT=${AUTO_RUN_LIMIT_WAIT:-900}     # seconds to wait at a usage limit when its reset time can't be read
 MAX_RESUMES=30     # usage-limit resumes per PR, about 7 h at LIMIT_WAIT
-MAX_HOURS_PER_PR=5   # working time, the waits for a usage limit's reset not counted; a PR takes about 2 h
+MAX_HOURS_PER_PR=5   # working time, the waits for a usage limit's reset or an API retry not counted; a PR takes about 2 h
 STALL_MINUTES=${AUTO_RUN_STALL:-45}   # no transcript write for this long: tell the maintainer (CI's wait is the longest, about 30 min)
+API_RETRY_WAIT=${AUTO_RUN_API_RETRY_WAIT:-120}   # seconds to wait after an API error before resuming the session
+MAX_API_RETRIES=5    # API-error resumes per PR; past them the run stops
+
+# An update of Claude Code mid-run restarts the background service under the session. This
+# holds back the updates of the processes this run starts, the service included when this
+# run starts it; another open Claude Code session can still update the binary.
+export DISABLE_AUTOUPDATER=1
 
 die() { echo "auto-run: $*" >&2; exit 1; }
 
@@ -68,6 +76,9 @@ trap 'notify "The driver failed at line $LINENO ($BASH_COMMAND) and stopped: the
 agent() { claude agents --json 2>/dev/null | jq -r --arg id "$1" ".[] | select(.id == \$id) | .$2" || true; }
 outcome() { [ -f "$STATUS" ] && jq -r '.outcome // empty' "$STATUS" 2>/dev/null || true; }
 plain_logs() { claude logs "$1" 2>/dev/null | sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' | tail -c 20000 || true; }
+# What a blocked background session $1 needs, from its job file: `claude agents` gives only
+# its state. An API error reads "API unavailable — retry · API Error: …".
+job_needs() { jq -r '.needs // .detail // empty' "$HOME/.claude/jobs/$1/state.json" 2>/dev/null || true; }
 
 # When session $1 or one of its subagents last wrote to its transcript, in epoch seconds.
 # `claude logs` can't tell: it redraws the status line while the session only waits.
@@ -108,6 +119,18 @@ start_session() {
   id=$(LC_ALL=C sed -nE 's/.*backgrounded[^[:alnum:]]*([0-9a-f]+).*/\1/p' <<<"$out" | head -1)
   [ -n "$id" ] || { log "no session id in: $out"; return 1; }
   echo "$id"
+}
+
+# Resumes the PR's session $sid in a new background session: sets id and sid.
+# Resuming a session that is still listed starts a copy beside it: stop it, and remove it if
+# stopping leaves it listed (`claude --resume` still finds its transcript).
+resume_session() {
+  claude stop "$id" >/dev/null 2>&1 || true
+  gone_within "$id" 60 || { claude rm "$id" >/dev/null 2>&1 || true; gone_within "$id" 10; } \
+    || log "$id is still listed after stop and rm: resuming beside it"
+  id=$(start_session "Continue the /impl-pr auto run where it stopped." "$label" --resume "$sid") || return 1
+  sid=$(agent "$id" sessionId)
+  log "resumed as $id, session $sid"
 }
 
 # An earlier run keeps a blocked or overdue PR's session open for the maintainer, as a
@@ -165,7 +188,7 @@ while :; do
   id=$(start_session "/impl-pr auto" "$label") || { notify "Could not start a session: see $LOG"; exit 1; }
   sid=$(agent "$id" sessionId)
   log "started $id ($label), session $sid"
-  started=$(date +%s); resumes=0; held_told=""; stall_told=""
+  started=$(date +%s); resumes=0; api_retries=0; held_told=""; stall_told=""; blocked_told=""
 
   while :; do
     sleep "$POLL"
@@ -183,9 +206,29 @@ while :; do
       out="overdue"; break
     fi
     state=$(agent "$id" state)
-    if [ "$state" = working ]; then
+    if [ "$state" = blocked ]; then
+      # The session stopped on something it needs, with no final status. An API error needs
+      # only a resume. Anything else needs the maintainer, who can answer through Remote
+      # Control while this loop waits: tell them once.
+      needs=$(job_needs "$id")
+      if grep -Eq "API Error|API unavailable" <<<"$needs"; then
+        if [ "$api_retries" -ge "$MAX_API_RETRIES" ]; then out="api-error"; break; fi
+        log "API error: waiting $((API_RETRY_WAIT / 60)) min, then resuming $sid (${needs})"
+        sleep "$API_RETRY_WAIT"
+        started=$((started + API_RETRY_WAIT))
+        resume_session || { notify "Could not resume $sid: see $LOG"; exit 1; }
+        api_retries=$((api_retries + 1))
+        continue
+      fi
+      if [ -z "$blocked_told" ]; then
+        notify "PR $((merged + 1)): session '$label' is blocked: ${needs:-see claude logs $id}"
+        blocked_told=1
+      fi
+    else
+      blocked_told=""
       # A command that hangs, a test of the reviewer's say, holds the session with nothing
-      # to show for it: no limit inside it ends the wait.
+      # to show for it: no limit inside it ends the wait. Checked in every state but blocked
+      # (told above), so a state this loop doesn't know can't wait out the PR's hours unseen.
       written=$(last_write "$sid")
       if [ -n "$written" ] && [ $(( $(date +%s) - written )) -gt $(( STALL_MINUTES * 60 )) ]; then
         if [ -z "$stall_told" ]; then
@@ -207,13 +250,7 @@ while :; do
       log "usage limit: waiting $((wait_s / 60)) min, then resuming $sid"
       sleep "$wait_s"
       started=$((started + wait_s))
-      # Resuming a session that is still listed starts a copy beside it: wait until it's gone.
-      claude stop "$id" >/dev/null 2>&1 || true
-      for _ in $(seq 30); do [ -z "$(agent "$id" state)" ] && break; sleep 2; done
-      id=$(start_session "Continue the /impl-pr auto run where it stopped." "$label" --resume "$sid") \
-        || { notify "Could not resume $sid: see $LOG"; exit 1; }
-      sid=$(agent "$id" sessionId)
-      log "resumed as $id, session $sid"
+      resume_session || { notify "Could not resume $sid: see $LOG"; exit 1; }
       resumes=$((resumes + 1))
       continue
     fi
@@ -237,6 +274,9 @@ while :; do
       break ;;
     overdue)
       notify "PR $((merged + 1)) ran past $MAX_HOURS_PER_PR h. Session '$label' stays open until the next run."
+      break ;;
+    api-error)
+      notify "PR $((merged + 1)) hit an API error again after $MAX_API_RETRIES resumes: $(job_needs "$id"). Session '$label' stays open until the next run."
       break ;;
     *)
       notify "Session '$label' ended without a status: see claude logs $id"
