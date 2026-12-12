@@ -37,6 +37,10 @@ SKIP_SAFE = (
     ".github/dependabot.yml",
     ".github/workflows/nightly.yml",
     ".github/workflows/pr-text.yml",
+    # The capacity tier, which a workflow of its own runs; its tests import the bus's fixtures,
+    # never the other way round.
+    ".github/workflows/capacity.yml",
+    "tests/capacity/*",
     # The client's JavaScript and the vendored htmx: no bus test runs a browser.
     "src/django_live_fragments/static/*",
     "tests/project/testapp/static/*",

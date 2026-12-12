@@ -25,6 +25,7 @@ export LF_TEST_POSTGRES=postgres://lf:lf@127.0.0.1:16432/lf   # for the browser 
 uv run pytest -m bus                     # the bus tests; skipped while the variable is unset
 uv run pytest -m browser                 # with these variables, also the fault-injected browser tests
 export LF_TEST_WORKER_HOST=0.0.0.0       # for those, under Linux's Docker: it reaches a worker only on an interface
+uv run pytest -m capacity                # 1,000 streams on one worker, measured; needs the bus and PostgreSQL
 uv run ruff check . --fix                # lint, with fixes
 uv run ruff format .                     # format (also formats Python blocks in Markdown)
 uv run mypy                              # type-check src/ and tests/, strict
@@ -57,6 +58,7 @@ src/django_live_fragments/   the package: Django and the standard library only
 tests/                       the package's tests
 tests/browser/               the tests that need a real browser (Playwright)
 tests/bus/                   the tests that need a real Redis or Valkey server
+tests/capacity/              the load driver and the capacity rows, measured and recorded
 tests/project/               a minimal Django project the tests run against
 docs/spec/                   the contract: what the package does
 docs/decisions/              why, one file per decision: <date>-<slug>.md
