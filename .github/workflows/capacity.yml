@@ -45,7 +45,9 @@ jobs:
       # `browser` for uvicorn, which serves the worker, and psycopg.
       - run: uv sync --locked --no-default-groups --group test --group browser
       # The results go to the job's summary and to the file kept below, also when a target fails.
-      - run: uv run --no-sync pytest -m capacity --durations=10
+      # `-rfEx` names an unmet *(proposed)* target, which the row reports as an xfail, next to
+      # the failures and errors pytest names by default.
+      - run: uv run --no-sync pytest -m capacity -rfEx --durations=10
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

@@ -51,12 +51,12 @@ def test_fifty_streams_from_one_session(capacity_worker: Worker, results: Result
             assert crowd.ended() == []
 
         record = results.recorder(SCENARIO)
-        record("refs per stream", conf.MAX_REFS, "", None)
-        record("time until all connected", elapsed * 1000, "ms", None)
-        record("connect p50", crowd.connect_seconds(0.5) * 1000, "ms", None)
-        record("connect p99", crowd.connect_seconds(0.99) * 1000, "ms", None)
-        record("worker CPU while connecting", connected.cpu - before.cpu, "s", None)
-        record("memory added", (connected.rss - before.rss) / 1024, "KB", None)
-        record("threads added", connected.threads - before.threads, "", None)
+        record("refs per stream", conf.MAX_REFS, "")
+        record("time until all connected", elapsed * 1000, "ms")
+        record("connect p50", crowd.connect_seconds(0.5) * 1000, "ms")
+        record("connect p99", crowd.connect_seconds(0.99) * 1000, "ms")
+        record("worker CPU while connecting", connected.cpu - before.cpu, "s")
+        record("memory added", (connected.rss - before.rss) / 1024, "KB")
+        record("threads added", connected.threads - before.threads, "")
 
     asyncio.run(scenario())

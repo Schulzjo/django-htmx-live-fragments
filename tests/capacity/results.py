@@ -19,10 +19,7 @@ from dataclasses import field
 from datetime import UTC
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from typing import Protocol
 
 VARIABLE = "LF_TEST_CAPACITY_RESULTS"
 
@@ -34,18 +31,27 @@ class Row:
     value: float
     unit: str
     target: str | None
+    met: bool | None
+
+
+class Recorder(Protocol):
+    def __call__(
+        self, measure: str, value: float, unit: str, target: str | None = None, *, met: bool | None = None
+    ) -> None: ...
 
 
 @dataclass
 class Results:
     rows: list[Row] = field(default_factory=list)
 
-    def recorder(self, scenario: str) -> Callable[[str, float, str, str | None], None]:
-        """Records a measure of `scenario`: its name, value, unit and target, `None` for a
-        measure that is recorded only."""
+    def recorder(self, scenario: str) -> Recorder:
+        """Records a measure of `scenario`: its name, value, unit, target and whether it met
+        it; neither, for a measure that is recorded only."""
 
-        def record(measure: str, value: float, unit: str, target: str | None) -> None:
-            self.rows.append(Row(scenario, measure, value, unit, target))
+        def record(
+            measure: str, value: float, unit: str, target: str | None = None, *, met: bool | None = None
+        ) -> None:
+            self.rows.append(Row(scenario, measure, value, unit, target, met))
 
         return record
 
@@ -64,16 +70,20 @@ def machine() -> dict[str, str]:
 
 def markdown(results: Results, described: dict[str, str]) -> str:
     lines = [
-        "| Scenario | Measure | Value | Target |",
-        "|---|---|---|---|",
+        "| Scenario | Measure | Value | Target | Met |",
+        "|---|---|---|---|---|",
         *(
-            f"| {row.scenario} | {row.measure} | {_number(row.value)} {row.unit} | {row.target or 'recorded'} |"
+            f"| {row.scenario} | {row.measure} | {_number(row.value)} {row.unit} | {row.target or 'recorded'} "
+            f"| {_MET[row.met]} |"
             for row in results.rows
         ),
         "",
         "Measured on: " + ", ".join(f"{key} {value}" for key, value in described.items()),
     ]
     return "\n".join(lines)
+
+
+_MET = {True: "yes", False: "**no**", None: ""}
 
 
 def _number(value: float) -> str:
@@ -97,9 +107,14 @@ def save(results: Results) -> str:
     return text
 
 
+# Read where they exist, so that neither system's branch is unreachable to mypy on the other.
+CPUINFO = Path("/proc/cpuinfo")
+MEMINFO = Path("/proc/meminfo")
+
+
 def _cpu() -> str:
-    if sys.platform == "linux":
-        for line in Path("/proc/cpuinfo").read_text().splitlines():
+    if CPUINFO.is_file():
+        for line in CPUINFO.read_text().splitlines():
             if line.startswith("model name"):
                 return line.partition(":")[2].strip()
         return platform.machine()
@@ -107,8 +122,8 @@ def _cpu() -> str:
 
 
 def _memory() -> int:
-    if sys.platform == "linux":
-        for line in Path("/proc/meminfo").read_text().splitlines():
+    if MEMINFO.is_file():
+        for line in MEMINFO.read_text().splitlines():
             if line.startswith("MemTotal:"):
                 return int(line.split()[1]) * 1024
         return 0
