@@ -6,11 +6,12 @@ does (`tests/capacity/driver.py`): a browser page each would not fit a runner, a
 server's work is the same 500 refreshes per write. A latency runs from the write's commit,
 which the write's view answers, to the last byte of a viewer's refresh.
 
-The worker reads the database through Django's connection pool (`pooled_worker`): without
-one, each of the 500 refreshes' threads opens a connection of its own, and PostgreSQL
-refuses those past its limit. The pool is exhausted when a request fails for want of a
-connection, which psycopg's pool counts in `requests_errors`; a wait for one is part of
-the latency.
+The viewers' worker is four processes serving one port (`pooled_worker`), one per core of
+the reference runner: one process alone spends a whole core and falls seconds behind. Each
+reads the database through Django's connection pool: without one, each of the 500
+refreshes' threads opens a connection of its own, and PostgreSQL refuses those past its
+limit. A pool is exhausted when a request fails for want of a connection, which psycopg's
+pool counts in `requests_errors`; a wait for one is part of the latency.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.capacity import driver
-from tests.capacity import process
+from tests.capacity.conftest import POOLED_PROCESSES
 from tests.capacity.driver import Crowd
 from tests.capacity.driver import quantile
 from tests.workers import create_note
@@ -40,6 +41,8 @@ VIEWERS = 500
 WRITES = 60
 WRITE_EVERY_SECONDS = 1.0
 CONCURRENCY = 100
+# Requests for the pools' counters, until each process has answered one.
+POOL_ASKS = 200
 P99_AT_MOST_MS = 1000
 # The writes keep to their schedule: the last commits at most this share of the run late.
 SCHEDULE_SLACK = 0.02
@@ -53,8 +56,6 @@ def test_fan_out_to_five_hundred_viewers(
     pooled_worker: Worker, database_connections: DatabaseConnections, results: Results
 ) -> None:
     worker = pooled_worker
-    assert worker.process is not None
-    pid = worker.process.pid
     pk = create_note(worker)
     ref = f"testapp.note:{pk}"
 
@@ -63,14 +64,12 @@ def test_fan_out_to_five_hundred_viewers(
         async with Crowd(worker.url, viewers=True) as crowd:
             await crowd.open([driver.stream_path([ref])] * VIEWERS, concurrency=CONCURRENCY)
             assert len(crowd.clients) == VIEWERS
-            before = await asyncio.to_thread(process.sample, pid)
             with database_connections.peak() as peak:
                 started = time.monotonic()
                 for index in range(WRITES):
                     await asyncio.sleep(max(0.0, started + index * WRITE_EVERY_SECONDS - time.monotonic()))
                     commits.append(await asyncio.to_thread(driver.rename_timed, worker, pk, uuid.uuid4().hex))
                 await crowd.settle()
-            after = await asyncio.to_thread(process.sample, pid)
             pool = await asyncio.to_thread(pool_stats, worker)
             ended = crowd.ended()
             frames = [sum(1 for frame in client.frames if frame.event == "refresh") for client in crowd.clients]
@@ -101,7 +100,8 @@ def test_fan_out_to_five_hundred_viewers(
         record("latency p50", quantile(latencies, 0.5), "ms")
         record("latency p99", p99, "ms", f"< {P99_AT_MOST_MS}", met=met["p99"])
         record("latency max", max(latencies), "ms")
-        record("database connections, peak", peak.value, "", f"recorded; the pool holds {pool['max_size']}")
+        pools = f"recorded; {POOLED_PROCESSES} pools of {pool['max_size']}"
+        record("database connections, peak", peak.value, "", pools)
         record("requests that got no connection", pool.get("requests_errors", 0), "", "0", met=met["pool"])
         record("requests that waited for a connection", pool.get("requests_queued", 0), "")
         record(
@@ -112,7 +112,6 @@ def test_fan_out_to_five_hundred_viewers(
             met=met["streams"],
         )
         record("error lines logged", len(logged), "", "0", met=met["logged"])
-        record("worker CPU", (after.cpu - before.cpu) / (after.at - before.at) * 100, "% of a core")
 
         assert peak.readings > WRITES, "the database's connections were hardly read"
         assert min(latencies) > 0, f"a refresh ended before its write's commit: {min(latencies):.1f} ms"
@@ -125,8 +124,21 @@ def test_fan_out_to_five_hundred_viewers(
 
 
 def pool_stats(worker: Worker) -> dict[str, int]:
-    """The counters of the worker's connection pool, since it started."""
-    status, body = worker.get("/harness/pool/")
-    assert status == HTTPStatus.OK, body
-    stats: dict[str, int] = json.loads(body)
-    return stats
+    """The counters of the worker's connection pools, each process's since it started: the
+    sum of each counter, and the size of one pool. Each request reaches any one process, so
+    it asks until it has heard from all of them."""
+    by_pid: dict[int, dict[str, int]] = {}
+    for _ in range(POOL_ASKS):
+        status, body = worker.get("/harness/pool/")
+        assert status == HTTPStatus.OK, body
+        stats = json.loads(body)
+        by_pid[stats.pop("pid")] = stats
+        if len(by_pid) == POOLED_PROCESSES:
+            break
+    assert len(by_pid) == POOLED_PROCESSES, f"heard from {len(by_pid)} of {POOLED_PROCESSES} processes"
+    summed: dict[str, int] = {}
+    for stats in by_pid.values():
+        for name, value in stats.items():
+            summed[name] = summed.get(name, 0) + value
+    summed["max_size"] = next(iter(by_pid.values()))["max_size"]
+    return summed

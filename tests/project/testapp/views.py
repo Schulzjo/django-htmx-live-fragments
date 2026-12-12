@@ -45,12 +45,12 @@ def harness_process(request: HttpRequest) -> JsonResponse:
 
 
 def harness_pool(request: HttpRequest) -> JsonResponse:
-    """This process's database connection pool, its counters as psycopg's pool keeps them
-    (`requests_errors` counts the requests that got no connection); 404 without one."""
+    """This process's pid and its database connection pool's counters, as psycopg's pool
+    keeps them (`requests_errors` counts the requests that got no connection); 404 without one."""
     pool = getattr(connection, "pool", None)
     if pool is None:
         return JsonResponse({}, status=HTTPStatus.NOT_FOUND)
-    return JsonResponse({"max_size": pool.max_size, **pool.get_stats()})
+    return JsonResponse({"pid": os.getpid(), "max_size": pool.max_size, **pool.get_stats()})
 
 
 def versions(request: HttpRequest) -> JsonResponse:
