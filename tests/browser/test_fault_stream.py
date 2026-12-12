@@ -248,7 +248,12 @@ def test_a_client_too_slow_to_drain_its_queue_gets_one_refresh_all(
     a, _ = workers
     busy, lost = new_probe(a), new_probe(a)
     open_on(page, a.url, [busy, lost])
-    before = len(streams(page)[0]["frames"])
+    # A browser can fire `open` on the headers, before the first frame (Chromium and WebKit
+    # do): that frame was sent before the hold, and is the only one, since nothing is
+    # published, skipped or failed.
+    page.wait_for_function("() => lf.streams[0].frames.length > 0", timeout=SCRIPT_MS)
+    assert [frame["type"] for frame in streams(page)[0]["frames"]] == ["heartbeat"]
+    before = 1
 
     hold(a, held=True)
     # The stream takes the first from its queue, and waits on its frame; the rest wait in the queue.
