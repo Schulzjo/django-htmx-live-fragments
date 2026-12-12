@@ -12,8 +12,9 @@ Loaded as a pytest plugin by `tests/conftest.py`. See docs/spec/index.md#conform
     uv run pytest --spec-strict                 stop the run while a section or a required
                                                 test has no test (CI, from 0.1.0)
 
-The report and the strict check count every collected test, whatever `-m` selects; the
-browser tests are collected only where Playwright is installed.
+The report and the strict check count every collected test, whatever `-m` selects, in four
+tiers: server, bus, browser and capacity. The browser tests are collected only where
+Playwright is installed.
 
 The parser reads the Markdown the spec uses, not all of Markdown: a heading is `#`s at the
 start of a line, without `_emphasis_` or HTML, a fence is not inside a blockquote, and a
@@ -41,7 +42,7 @@ HEADER_ROWS = 2  # a table's header and its delimiter row
 # and the report lists them.
 EXEMPT: Mapping[str, str] = {}
 
-TIERS = ("server", "bus", "browser")
+TIERS = ("server", "bus", "browser", "capacity")
 
 HEADING = re.compile(r"#{1,6} +(?P<title>.+?)(?: +#+)?")
 # A backtick fence's info string holds no backtick: "```code``` in prose" opens nothing.
@@ -204,6 +205,8 @@ def _tier(item: pytest.Item) -> str:
         return "browser"
     if item.get_closest_marker("bus"):
         return "bus"
+    if item.get_closest_marker("capacity"):
+        return "capacity"
     return "server"
 
 

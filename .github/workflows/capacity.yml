@@ -1,0 +1,54 @@
+name: capacity
+
+# The capacity tier (tests/capacity/): many streams against one worker, measured and recorded
+# next to a description of the runner (docs/spec/acceptance.md#capacity-and-endurance). It
+# runs by hand and weekly, and on a pull request that changes it. A schedule runs only from
+# the default branch.
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/capacity.yml, tests/capacity/**]
+
+permissions:
+  contents: read
+
+jobs:
+  capacity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One server: what a stream costs doesn't vary by server the way behaviour does.
+    services:
+      redis8:
+        image: redis:8
+        ports: ["16378:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: lf
+          POSTGRES_PASSWORD: lf
+          POSTGRES_DB: lf
+        ports: ["16432:5432"]
+        options: --health-cmd "pg_isready --username lf" --health-interval 2s --health-timeout 2s --health-retries 15
+    env:
+      LF_TEST_BUS_URLS: redis8=redis://127.0.0.1:16378/0
+      LF_TEST_POSTGRES: postgres://lf:lf@127.0.0.1:16432/lf
+      LF_TEST_CAPACITY_RESULTS: capacity-results.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      # `browser` for uvicorn, which serves the worker, and psycopg.
+      - run: uv sync --locked --no-default-groups --group test --group browser
+      # The results go to the job's summary and to the file kept below, also when a target fails.
+      - run: uv run --no-sync pytest -m capacity --durations=10
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: capacity-results
+          path: capacity-results.json
+          if-no-files-found: ignore
