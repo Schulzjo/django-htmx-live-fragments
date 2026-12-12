@@ -238,7 +238,9 @@ def test_a_required_marker_naming_anything_else_stops_the_run(
 
 
 def _suite(pytester: pytest.Pytester) -> None:
-    pytester.makeini("[pytest]\nmarkers =\n    browser: a browser test\n    bus: a bus test\n")
+    pytester.makeini(
+        "[pytest]\nmarkers =\n    browser: a browser test\n    bus: a bus test\n    capacity: a capacity test\n"
+    )
     pytester.makepyfile(
         """
         import pytest
@@ -253,6 +255,11 @@ def _suite(pytester: pytest.Pytester) -> None:
         @pytest.mark.parametrize("n", [1, 2])
         def test_the_loop(n):
             assert False, "a report runs no test"
+
+        @pytest.mark.spec("index.md#the-loop")
+        @pytest.mark.capacity
+        def test_the_loop_under_load():
+            assert False, "a report runs no test"
         """,
     )
 
@@ -263,19 +270,19 @@ def test_the_report_counts_each_sections_tests_by_tier_and_runs_none(pytester: p
     result = pytester.runpytest(*PLUGIN, "--spec-report", "-m", "not browser")
 
     assert result.ret == pytest.ExitCode.OK
-    result.assert_outcomes(deselected=3)
+    result.assert_outcomes(deselected=4)
     result.stdout.fnmatch_lines(
         [
             "*spec report*",
             "* sections: 1 with a marked test, * required tests: 1 written",
             "index.md",
-            "  #the-loop: 1 server, 0 bus, 1 browser",
+            "  #the-loop: 1 server, 0 bus, 1 browser, 1 capacity",
             "      required: two users: written",
         ],
     )
     result.stdout.fnmatch_lines(
         [
-            "  #pubsubbackend-and-its-client-libraries: 0 server, 0 bus, 0 browser",
+            "  #pubsubbackend-and-its-client-libraries: 0 server, 0 bus, 0 browser, 0 capacity",
             "      required: idle subscription: missing",
         ]
     )
@@ -295,6 +302,7 @@ def test_the_json_report_lists_the_tests_of_each_section_and_required_test(pytes
     loop = report["sections"]["index.md#the-loop"]
     assert [test.partition("::")[2] for test in loop["server"]] == ["test_the_loop"]
     assert [test.partition("::")[2] for test in loop["browser"]] == ["test_two_users"]
+    assert [test.partition("::")[2] for test in loop["capacity"]] == ["test_the_loop_under_load"]
     assert loop["required"] == ["two users"]
     assert loop["exempt"] is None
     assert report["required"]["idle subscription"] == {
@@ -328,6 +336,6 @@ def test_strict_skips_an_exempt_section(pytester: pytest.Pytester, monkeypatch: 
 def test_without_the_options_the_tests_run(pytester: pytest.Pytester) -> None:
     _suite(pytester)
 
-    result = pytester.runpytest(*PLUGIN, "-m", "not browser")
+    result = pytester.runpytest(*PLUGIN, "-m", "not browser and not capacity")
 
-    result.assert_outcomes(failed=2, deselected=1)
+    result.assert_outcomes(failed=2, deselected=2)

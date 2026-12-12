@@ -31,6 +31,8 @@ def _job(name: str) -> str:
         ["tests/test_compatibility.py", "tests/test_template_tag.py"],
         [".github/workflows/nightly.yml"],
         [".github/workflows/pr-text.yml"],
+        # The capacity tier runs in a workflow of its own (docs/spec/acceptance.md#capacity-and-endurance).
+        ["tests/capacity/test_idle_streams.py", "tests/capacity/driver.py", ".github/workflows/capacity.yml"],
     ],
 )
 def test_a_change_the_bus_tier_never_loads_needs_none_of_it(paths: list[str]) -> None:
