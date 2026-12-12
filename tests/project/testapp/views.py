@@ -162,6 +162,15 @@ async def stop_listener(request: HttpRequest) -> HttpResponse:
     return HttpResponse("stopped")
 
 
+async def listener_queues(request: HttpRequest) -> HttpResponse:
+    """The queue length of each subscription this worker's bus listener serves, as a JSON
+    list in no order; 404 if it has no listener."""
+    listener = getattr(get_backend(), "_listeners", {}).get(asyncio.get_running_loop())
+    if listener is None:
+        return HttpResponse(status=HTTPStatus.NOT_FOUND)
+    return JsonResponse([subscription.queue.qsize() for subscription in listener.serving], safe=False)
+
+
 # The subscriptions `subscribe_topics` made, kept for the process's life.
 _held: list[object] = []
 
