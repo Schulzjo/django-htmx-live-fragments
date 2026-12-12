@@ -6,6 +6,7 @@ from django.urls import include
 from django.urls import path
 from django.urls import re_path
 
+from tests.project import held
 from tests.project.board import views as board
 from tests.project.testapp import probes
 from tests.project.testapp import views
@@ -16,6 +17,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("harness/", views.harness),
     path("harness/process/", views.harness_process),
     path("listener/stop/", views.stop_listener),
+    path("listener/queues/", views.listener_queues),
     path("listener/topics/", views.subscribe_topics),
     path("oracle/versions/", views.versions),
     path("charts/", views.charts_page),
@@ -31,6 +33,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("notes/<int:pk>/delete/", views.delete_note),
     path("users/<str:username>/login/", views.log_in),
     path("users/<str:username>/sales-permission/", views.set_sales_permission),
+    path("streams/hold/", held.hold_streams),
     path("probes/", probes.page),
     path("probes/post/", probes.post),
     path("probes/<str:key>/", probes.set_plan),
