@@ -59,4 +59,4 @@ def test_fifty_streams_from_one_session(capacity_worker: Worker, results: Result
         record("memory added", (connected.rss - before.rss) / 1024, "KB")
         record("threads added", connected.threads - before.threads, "")
 
-    asyncio.run(scenario())
+    driver.run(scenario())

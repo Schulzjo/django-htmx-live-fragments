@@ -247,3 +247,15 @@ class ConnectFaultBackend(TrackingBackend):
     async def last_gap(self) -> int | None:
         await self._step("last_gap")
         return await super().last_gap()
+
+
+class StampingBackend(MemoryBackend):
+    """A `MemoryBackend` that also keeps when each publish began, in ms since the epoch."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stamped: list[tuple[str, float]] = []
+
+    def publish(self, topic: str) -> None:
+        self.stamped.append((topic, time.time() * 1000))
+        super().publish(topic)

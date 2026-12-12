@@ -111,7 +111,8 @@ test, and the threat model has been reviewed.
 
 All thresholds *(proposed)*, measured on one reference machine described next to the
 numbers. A latency runs from the commit of the write to the end of the swap in the
-viewer's page; CPU is a share of one core.
+viewer's page; CPU is a share of one core. A database pool is exhausted when a request
+fails for want of a connection; one that waits for a connection is counted in its latency.
 
 | Scenario | Target |
 |---|---|

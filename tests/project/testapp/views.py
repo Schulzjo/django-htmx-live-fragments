@@ -1,10 +1,13 @@
 import asyncio
 import os
+import time
 from http import HTTPStatus
 
 from django.contrib.auth import login
 from django.contrib.auth.models import Permission
 from django.contrib.auth.models import User
+from django.db import connection
+from django.db import transaction
 from django.http import HttpRequest
 from django.http import HttpResponse
 from django.http import JsonResponse
@@ -39,6 +42,15 @@ def harness_process(request: HttpRequest) -> JsonResponse:
             "liveness_interval": conf.LIVENESS_INTERVAL,
         }
     )
+
+
+def harness_pool(request: HttpRequest) -> JsonResponse:
+    """This process's database connection pool, its counters as psycopg's pool keeps them
+    (`requests_errors` counts the requests that got no connection); 404 without one."""
+    pool = getattr(connection, "pool", None)
+    if pool is None:
+        return JsonResponse({}, status=HTTPStatus.NOT_FOUND)
+    return JsonResponse({"max_size": pool.max_size, **pool.get_stats()})
 
 
 def versions(request: HttpRequest) -> JsonResponse:
@@ -149,6 +161,18 @@ def live_page(request: HttpRequest) -> HttpResponse:
 def rename_note(request: HttpRequest, pk: int) -> HttpResponse:
     services.rename_note(get_object_or_404(Note, pk=pk), request.POST["title"])
     return HttpResponse("renamed")
+
+
+@require_POST
+def rename_note_timed(request: HttpRequest, pk: int) -> HttpResponse:
+    """Renames the note as `rename_note` does, and answers when the write committed, in ms
+    since the epoch: where a capacity row's latency starts (docs/spec/acceptance.md#capacity-and-endurance)."""
+    committed: list[float] = []
+    with transaction.atomic():
+        # Registered before the service's publish, so it runs first once the write commits.
+        transaction.on_commit(lambda: committed.append(time.time() * 1000))
+        services.rename_note(get_object_or_404(Note, pk=pk), request.POST["title"])
+    return HttpResponse(f"{committed[0]:.3f}")
 
 
 @require_POST

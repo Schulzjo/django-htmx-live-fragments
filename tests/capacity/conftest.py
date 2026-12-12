@@ -12,6 +12,7 @@ unset, and fails in CI.
 
 from __future__ import annotations
 
+import contextlib
 import resource
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -36,6 +37,8 @@ BUS_DATABASE = 7
 # Sockets for the streams in this process and in the worker, which inherits the limit, and
 # for everything else either opens.
 FILE_DESCRIPTORS = 8192
+# The pool of `pooled_worker`, far under PostgreSQL's default 100 connections.
+POOL_SIZE = 20
 RESULTS = pytest.StashKey["recorded.Results"]()
 
 
@@ -85,18 +88,49 @@ def database_connections(postgres_database: str) -> measures.DatabaseConnections
     return measures.DatabaseConnections(postgres_database)
 
 
-@pytest.fixture
-def capacity_worker(bus_url: str, bus_name: str, postgres_database: str) -> Iterator[Worker]:  # noqa: F811
-    """One uvicorn process serving the test project on `PubSubBackend` and the test's
-    PostgreSQL database, stopped after the test."""
+@contextlib.contextmanager
+def _workers(
+    names: list[str], bus_url: str, server: str, database_url: str, pool: int | None = None
+) -> Iterator[list[Worker]]:
+    """Uvicorn processes serving the test project on `PubSubBackend` and one PostgreSQL
+    database, through Django's connection pool of at most `pool` if given, started one after
+    the other (the first migrates it), stopped after the test."""
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     wanted = FILE_DESCRIPTORS if hard == resource.RLIM_INFINITY else min(FILE_DESCRIPTORS, hard)
     if soft < wanted:
         resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
-    library = "valkey" if bus_name.startswith("valkey") else "redis"
-    worker = Worker("capacity", backend=FORCED[library], backend_url=bus_url, database_url=postgres_database)
-    try:
-        worker.start()
-        yield worker
-    finally:
-        worker.stop()
+    library = "valkey" if server.startswith("valkey") else "redis"
+    with contextlib.ExitStack() as cleanup:
+        started = []
+        for name in names:
+            worker = Worker(name, backend=FORCED[library], backend_url=bus_url, database_url=database_url)
+            if pool is not None:
+                worker.arguments += ["--database-pool", str(pool)]
+            cleanup.callback(worker.stop)
+            worker.start()
+            started.append(worker)
+        yield started
+
+
+@pytest.fixture
+def capacity_worker(bus_url: str, bus_name: str, postgres_database: str) -> Iterator[Worker]:  # noqa: F811
+    """One uvicorn process serving the test project on `PubSubBackend` and the test's
+    PostgreSQL database, stopped after the test."""
+    with _workers(["capacity"], bus_url, bus_name, postgres_database) as workers:
+        yield workers[0]
+
+
+@pytest.fixture
+def pooled_worker(bus_url: str, bus_name: str, postgres_database: str) -> Iterator[Worker]:  # noqa: F811
+    """`capacity_worker` with Django's connection pool of at most `POOL_SIZE`: a request
+    then waits for a connection instead of opening one past the server's limit."""
+    with _workers(["pooled"], bus_url, bus_name, postgres_database, pool=POOL_SIZE) as workers:
+        yield workers[0]
+
+
+@pytest.fixture
+def capacity_workers(bus_url: str, bus_name: str, postgres_database: str) -> Iterator[tuple[Worker, Worker]]:  # noqa: F811
+    """Two such processes, `a` and `b`, on one bus and one database: two processes of one
+    deployment."""
+    with _workers(["a", "b"], bus_url, bus_name, postgres_database) as (a, b):
+        yield a, b

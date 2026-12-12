@@ -120,4 +120,4 @@ def test_a_thousand_idle_streams_on_one_worker(
                 f"memory per stream: {memory / 1024:.1f} KB, over the proposed {MEMORY_PER_STREAM_AT_MOST // 1024} KB"
             )
 
-    asyncio.run(scenario())
+    driver.run(scenario())
