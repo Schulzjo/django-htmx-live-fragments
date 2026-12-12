@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import threading
+from typing import TYPE_CHECKING
+from typing import Self
 from urllib.parse import urlsplit
 
 import redis
 
 from tests import postgres
+
+if TYPE_CHECKING:
+    from types import TracebackType
 
 SECONDS = 5
 
@@ -51,14 +57,51 @@ class DatabaseConnections:
         self.name = urlsplit(url).path.lstrip("/")
 
     def count(self) -> int:
+        return int(
+            self._one(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = %s AND backend_type = 'client backend'",
+                [self.name],
+            )
+        )
+
+    def _one(self, query: str, parameters: list[str]) -> int:
         import psycopg
 
         # Asked from the server's `postgres` database: a connection to this one would count.
         admin = urlsplit(self.url)._replace(path="/postgres").geturl()
         with psycopg.connect(admin, connect_timeout=postgres.SECONDS) as connection:
-            row = connection.execute(
-                "SELECT count(*) FROM pg_stat_activity WHERE datname = %s AND backend_type = 'client backend'",
-                [self.name],
-            ).fetchone()
+            row = connection.execute(query, parameters).fetchone()
         assert row is not None
         return int(row[0])
+
+    def peak(self, every: float = 0.1) -> Peak:
+        """The most connections at once while the returned context is open, read every `every` s."""
+        return Peak(self, every)
+
+
+class Peak:
+    """The highest of `DatabaseConnections.count()` read by a thread while open, in `value`."""
+
+    def __init__(self, connections: DatabaseConnections, every: float) -> None:
+        self.connections = connections
+        self.every = every
+        self.value = 0
+        self.readings = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self.value = max(self.value, self.connections.count())
+            self.readings += 1
+            self._stop.wait(self.every)
+
+    def __enter__(self) -> Self:
+        self._thread.start()
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, error: BaseException | None, traceback: TracebackType | None
+    ) -> None:
+        self._stop.set()
+        self._thread.join(timeout=SECONDS)

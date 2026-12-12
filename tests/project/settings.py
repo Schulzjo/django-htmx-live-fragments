@@ -51,6 +51,14 @@ DATABASES: dict[str, dict[str, object]] = {
 # (tests/postgres.py): `postgres://user:password@host:port/name`.
 if "LF_TEST_DATABASE_URL" in os.environ:
     _database = urlsplit(os.environ["LF_TEST_DATABASE_URL"])
+    # A connect through a proxy that is down fails at once; this bounds one that hangs,
+    # far inside the client's 30 s wait for a refresh.
+    _options: dict[str, object] = {"connect_timeout": 5}
+    # Django's connection pool, at most this many, for a worker of the capacity tier
+    # (tests/capacity/): every request's thread borrows from it, and one that waits longer
+    # than `timeout` for a connection fails.
+    if "LF_TEST_DATABASE_POOL" in os.environ:
+        _options["pool"] = {"min_size": 1, "max_size": int(os.environ["LF_TEST_DATABASE_POOL"]), "timeout": 10}
     DATABASES["default"] = {
         "ENGINE": "django.db.backends.postgresql",
         "NAME": _database.path.lstrip("/"),
@@ -58,9 +66,7 @@ if "LF_TEST_DATABASE_URL" in os.environ:
         "PASSWORD": _database.password,
         "HOST": _database.hostname,
         "PORT": _database.port,
-        # A connect through a proxy that is down fails at once; this bounds one that hangs,
-        # far inside the client's 30 s wait for a refresh.
-        "OPTIONS": {"connect_timeout": 5},
+        "OPTIONS": _options,
     }
 
 STATIC_URL = "static/"

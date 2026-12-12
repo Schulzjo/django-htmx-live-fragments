@@ -44,6 +44,8 @@ jobs:
           enable-cache: true
       # `browser` for uvicorn, which serves the worker, and psycopg.
       - run: uv sync --locked --no-default-groups --group test --group browser
+      # Bob's page of the latency row (tests/capacity/test_latency.py).
+      - run: uv run --no-sync playwright install --with-deps chromium
       # The results go to the job's summary and to the file kept below, also when a target fails.
       # `-rfEx` names an unmet *(proposed)* target, which the row reports as an xfail, next to
       # the failures and errors pytest names by default.

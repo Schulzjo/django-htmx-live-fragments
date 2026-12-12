@@ -36,6 +36,7 @@ READY_SECONDS = 60
 LIVENESS_VARIABLE = "LF_TEST_LIVENESS_INTERVAL"
 TTL_VARIABLE = "LF_TEST_LAST_PUBLISHED_TTL"
 DATABASE_URL_VARIABLE = "LF_TEST_DATABASE_URL"
+DATABASE_POOL_VARIABLE = "LF_TEST_DATABASE_POOL"
 SERVER_VARIABLE = "LF_TEST_SERVER_PID"
 ORPHAN_POLL_SECONDS = 0.5
 
@@ -107,6 +108,8 @@ def _configure(arguments: argparse.Namespace) -> None:
         os.environ["LF_TEST_DATABASE"] = arguments.database
     if arguments.database_url is not None:
         os.environ[DATABASE_URL_VARIABLE] = arguments.database_url
+    if arguments.database_pool is not None:
+        os.environ[DATABASE_POOL_VARIABLE] = str(arguments.database_pool)
     if arguments.liveness_interval is not None:
         os.environ[LIVENESS_VARIABLE] = str(arguments.liveness_interval)
     if arguments.last_published_ttl is not None:
@@ -122,6 +125,9 @@ def main() -> None:
     parser.add_argument("--last-published-ttl", type=float, help="the module constant LAST_PUBLISHED_TTL, in seconds")
     parser.add_argument("--database", help="an SQLite file for the default database, migrated before serving")
     parser.add_argument("--database-url", help="a PostgreSQL database for the default one, migrated before serving")
+    parser.add_argument(
+        "--database-pool", type=int, help="with --database-url, Django's connection pool, at most this many"
+    )
     parser.add_argument("--workers", type=int, default=1, help="processes serving the one socket")
     parser.add_argument("--host", default="127.0.0.1", help="the address bound")
     arguments = parser.parse_args()
