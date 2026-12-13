@@ -13,6 +13,7 @@ import re
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -246,6 +247,29 @@ async def test_a_ref_skipped_twice_is_named_once() -> None:
     assert warning_of(frames[1]) == {"skipped_refs": ["refs.denied"]}
     assert frames[2].data is not None
     assert json.loads(frames[2].data) == ["refs.denied"]
+
+
+# A ref is echoed back in two frames; a line break in it must not start a line of its own.
+CRAFTED = [
+    pytest.param("refs.int:1\n\nevent: refresh-all\nid: 9", id="LF"),
+    pytest.param("refs.int:1\r\rretry: 1\rdata: x", id="CR"),
+    pytest.param("refs.unknown\r\n\r\nevent: rotate", id="CRLF"),
+]
+
+
+@pytest.mark.spec(ATTACKS)
+@pytest.mark.parametrize("crafted", CRAFTED)
+@pytest.mark.asyncio
+async def test_a_crafted_ref_adds_no_frame_and_no_field(crafted: str) -> None:
+    frames = await read(f"f={quote(crafted, safe='')}&f=refs.watcher&{since()}", count=5)
+
+    assert [frame.event for frame in frames] == ["heartbeat", "warning", "refresh", "heartbeat", "heartbeat"]
+    # EventSource also ends a line at a lone CR, which the parser here doesn't.
+    assert all(b"\r" not in frame.raw for frame in frames)
+    assert {name: len(values) for name, values in frames[1].fields.items()} == {"event": 1, "data": 1}
+    assert {name: len(values) for name, values in frames[2].fields.items()} == {"id": 1, "event": 1, "data": 1}
+    assert warning_of(frames[1]) == {"skipped_refs": [crafted]}
+    assert refs_of(frames[2]) == [crafted]
 
 
 # ---- raising refs ----
