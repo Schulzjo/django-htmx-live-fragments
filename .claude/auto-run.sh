@@ -2,8 +2,9 @@
 # Runs `/impl-pr auto` PR after PR, each in a new background session with Remote Control on,
 # so each one shows in claude.ai/code and the Claude app while it runs. It goes on while each
 # PR merges by itself, and stops at the end of the phase, at a PR that can't merge on its own,
-# or when its budget is used. At a usage limit it waits for the reset and resumes the session;
-# after an API error (a connection lost mid-response) it waits a little and resumes it.
+# or when its budget is used. At a usage limit (the session's status `limited`, or the limit's
+# message) it waits for the reset and resumes the session; after an API error (a connection
+# lost mid-response) it waits a little and resumes it.
 #
 # Run it from the main checkout, in a terminal left open (the Mac is kept awake meanwhile):
 #   .claude/auto-run.sh                        # at most 4 PRs, within the current phase
@@ -75,6 +76,10 @@ notify() {
 trap 'notify "The driver failed at line $LINENO ($BASH_COMMAND) and stopped: the session goes on alone"' ERR
 agent() { claude agents --json 2>/dev/null | jq -r --arg id "$1" ".[] | select(.id == \$id) | .$2" || true; }
 outcome() { [ -f "$STATUS" ] && jq -r '.outcome // empty' "$STATUS" 2>/dev/null || true; }
+status_reason() { [ -f "$STATUS" ] && jq -r '.reason // empty' "$STATUS" 2>/dev/null || true; }
+# Text that names Claude's usage limit: its error ("You've hit your limit · resets 5pm") or a
+# session's own words.
+names_limit() { grep -Eiq 'hit your .{0,20}limit|usage limit|limit · resets' <<<"$1"; }
 plain_logs() { claude logs "$1" 2>/dev/null | sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' | tail -c 20000 || true; }
 # What a blocked background session $1 needs, from its job file: `claude agents` gives only
 # its state. An API error reads "API unavailable — retry · API Error: …".
@@ -92,7 +97,7 @@ last_write() {
 seconds_to_reset() {
   printf '%s' "$1" | python3 -c '
 import sys, re, datetime as dt
-found = re.findall(r"resets (\d{1,2})(?::(\d{2}))? ?([ap])m", sys.stdin.read(), re.I)
+found = re.findall(r"resets (?:at )?(\d{1,2})(?::(\d{2}))? ?([ap])m", sys.stdin.read(), re.I)
 if not found:
     sys.exit(1)
 h, mi, ap = found[-1]
@@ -131,6 +136,21 @@ resume_session() {
   id=$(start_session "Continue the /impl-pr auto run where it stopped." "$label" --resume "$sid") || return 1
   sid=$(agent "$id" sessionId)
   log "resumed as $id, session $sid"
+}
+
+# Waits for the usage limit's reset, which text $1 may name, then resumes the session. The
+# status goes first: a `limited` left in place would be read again at the next look.
+# Fails past MAX_RESUMES.
+limit_resume() {
+  [ "$resumes" -lt "$MAX_RESUMES" ] || return 1
+  local wait_s
+  wait_s=$(seconds_to_reset "$1")
+  log "usage limit: waiting $((wait_s / 60)) min, then resuming $sid"
+  sleep "$wait_s"
+  started=$((started + wait_s))
+  rm -f "$STATUS"
+  resume_session || { notify "Could not resume $sid: see $LOG"; exit 1; }
+  resumes=$((resumes + 1))
 }
 
 # An earlier run keeps a blocked or overdue PR's session open for the maintainer, as a
@@ -193,6 +213,13 @@ while :; do
   while :; do
     sleep "$POLL"
     out=$(outcome)
+    # A session may still call a usage limit `blocked`: it is the skill's `limited`. A reason
+    # about GitHub's limits (Actions minutes, a spending limit) stays `blocked`.
+    reason=$(status_reason)
+    if [ "$out" = blocked ] && names_limit "$reason" \
+       && ! grep -Eiq 'github|actions|billing|spending' <<<"$reason"; then
+      out=limited
+    fi
     case "$out" in
       merged|phase-done|blocked) break ;;
       held)
@@ -200,6 +227,11 @@ while :; do
           notify "PR $((merged + 1)) waits for your answer, in session '$label'"
           held_told=1
         fi
+        continue ;;
+      limited)
+        # The status comes before the session's last message: resume once its turn is over.
+        [ "$(agent "$id" state)" != working ] || continue
+        limit_resume "$(status_reason)" || { out="limit"; break; }
         continue ;;
     esac
     if [ $(( $(date +%s) - started )) -gt $(( MAX_HOURS_PER_PR * 3600 )) ]; then
@@ -218,6 +250,10 @@ while :; do
         started=$((started + API_RETRY_WAIT))
         resume_session || { notify "Could not resume $sid: see $LOG"; exit 1; }
         api_retries=$((api_retries + 1))
+        continue
+      fi
+      if names_limit "$needs"; then
+        limit_resume "$needs" || { out="limit"; break; }
         continue
       fi
       if [ -z "$blocked_told" ]; then
@@ -243,15 +279,10 @@ while :; do
 
     # The session's turn ended without a final status: a usage limit, or it stopped.
     sleep 5; out=$(outcome)
-    case "$out" in merged|phase-done|blocked|held) continue ;; esac
+    case "$out" in merged|phase-done|blocked|held|limited) continue ;; esac
     text=$(plain_logs "$id")
-    if grep -Eiq "hit your .{0,20}limit|usage limit|limit · resets" <<<"$text" && [ "$resumes" -lt "$MAX_RESUMES" ]; then
-      wait_s=$(seconds_to_reset "$text")
-      log "usage limit: waiting $((wait_s / 60)) min, then resuming $sid"
-      sleep "$wait_s"
-      started=$((started + wait_s))
-      resume_session || { notify "Could not resume $sid: see $LOG"; exit 1; }
-      resumes=$((resumes + 1))
+    if names_limit "$text"; then
+      limit_resume "$text" || { out="limit"; break; }
       continue
     fi
     out="ended"; break
@@ -274,6 +305,9 @@ while :; do
       break ;;
     overdue)
       notify "PR $((merged + 1)) ran past $MAX_HOURS_PER_PR h. Session '$label' stays open until the next run."
+      break ;;
+    limit)
+      notify "PR $((merged + 1)) met the usage limit again after $MAX_RESUMES resumes. Session '$label' stays open until the next run."
       break ;;
     api-error)
       notify "PR $((merged + 1)) hit an API error again after $MAX_API_RETRIES resumes: $(job_needs "$id"). Session '$label' stays open until the next run."

@@ -38,6 +38,11 @@ these differences:
   - `phase-done`: the same, for the phase's last PR (its description says `Closes #N`).
   - `held`: a hard stop waits for the maintainer's answer. Not final: write the final
     outcome once the answer is in and the run is done.
+  - `limited`: Claude Code's note that the usage limit is reached arrived. Finish the
+    piece in hand as the note allows, start nothing long, and write `limited` with what
+    is done and what is left as its reason; never `blocked` for a usage limit. Not final:
+    the driver waits for the reset and resumes this session, which goes on where it
+    stopped and writes the final outcome when the run is done.
   - `blocked`: the run can't go on without the maintainer. Each "stop and say" before
     section 2 is one, and so are a check that still fails, CI that can't run and a merge
     gate that doesn't hold. The PR, if there is one, stays open.
