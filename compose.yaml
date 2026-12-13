@@ -1,5 +1,5 @@
-# The bus servers the bus tests run against, and the database of the fault rows that cut
-# one off, on the ports AGENTS.md names:
+# The bus servers the bus tests run against, the database of the fault rows that cut
+# one off, and the proxies the browser tests run behind, on the ports AGENTS.md names:
 #   docker compose up -d --wait
 # Nothing is saved to disk: a restarted server is an empty one.
 services:
@@ -52,3 +52,18 @@ services:
       interval: 2s
       timeout: 2s
       retries: 15
+  # In front of a worker on this host, as tests/browser/test_proxies.py serves it on port
+  # 16450: HTTP/2 and TLS on 16443 (nginx) and 16444 (Caddy), from tests/proxies/.
+  nginx:
+    image: nginx:1.28
+    ports: ["127.0.0.1:16443:443"]
+    volumes:
+      - ./tests/proxies/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./tests/proxies/certificate.sh:/docker-entrypoint.d/05-certificate.sh:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+  caddy:
+    image: caddy:2.10
+    ports: ["127.0.0.1:16444:443"]
+    volumes:
+      - ./tests/proxies/Caddyfile:/etc/caddy/Caddyfile:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]

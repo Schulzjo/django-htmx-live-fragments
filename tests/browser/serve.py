@@ -6,9 +6,9 @@ With no arguments it serves `MemoryBackend` on `:memory:`. `--backend`, `--backe
 and `--database` an SQLite file, or `--database-url` a PostgreSQL database, migrated before
 serving, that several servers can share.
 `--workers` serves one socket from that many processes, as `uvicorn --workers` does, and
-`--host` is the address bound. The server binds a port of its own choosing and prints it
-once it accepts connections (with `--workers`, once every process does), so no other
-process can take the port between choosing and binding. It exits when its stdin closes,
+`--host` is the address bound. The server binds `--port`, or a port of its own choosing,
+and prints it once it accepts connections (with `--workers`, once every process does), so
+no other process can take the port between choosing and binding. It exits when its stdin closes,
 which is when the pytest process that started it is gone, however that ended, and each of
 its worker processes exits when it is gone.
 """
@@ -130,6 +130,7 @@ def main() -> None:
     )
     parser.add_argument("--workers", type=int, default=1, help="processes serving the one socket")
     parser.add_argument("--host", default="127.0.0.1", help="the address bound")
+    parser.add_argument("--port", type=int, default=0, help="the port bound; 0 for one of its own choosing")
     arguments = parser.parse_args()
     threading.Thread(target=_exit_when_stdin_closes, daemon=True).start()
     _configure(arguments)
@@ -142,7 +143,7 @@ def main() -> None:
         call_command("migrate", run_syncdb=True, verbosity=0)
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind((arguments.host, 0))
+    listener.bind((arguments.host, arguments.port))
     config = uvicorn.Config(
         "tests.browser.serve:application",
         factory=True,

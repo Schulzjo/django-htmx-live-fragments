@@ -109,8 +109,14 @@ jobs:
       LF_TEST_TOXIPROXY: http://127.0.0.1:18474
       LF_TEST_POSTGRES: postgres://lf:lf@127.0.0.1:16432/lf
       LF_TEST_WORKER_HOST: 0.0.0.0
+      # nginx and Caddy in front of a worker, with HTTP/2 and TLS (tests/browser/test_proxies.py).
+      LF_TEST_PROXIES: nginx=https://localhost:16443,caddy=https://localhost:16444
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # From compose.yaml, not as services: those start before the checkout, so they can't
+      # mount the proxies' configurations from it.
+      - name: Start nginx and Caddy
+        run: docker compose up --detach --wait nginx caddy
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.14"
