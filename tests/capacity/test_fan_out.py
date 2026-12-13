@@ -17,7 +17,6 @@ pool counts in `requests_errors`; a wait for one is part of the latency.
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 import uuid
 from http import HTTPStatus
@@ -26,6 +25,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.capacity import driver
+from tests.capacity import measures
 from tests.capacity.conftest import POOLED_PROCESSES
 from tests.capacity.driver import Crowd
 from tests.capacity.driver import quantile
@@ -41,8 +41,6 @@ VIEWERS = 500
 WRITES = 60
 WRITE_EVERY_SECONDS = 1.0
 CONCURRENCY = 100
-# Requests for the pools' counters, until each process has answered one.
-POOL_ASKS = 200
 P99_AT_MOST_MS = 1000
 # The writes keep to their schedule: the last commits at most this share of the run late.
 SCHEDULE_SLACK = 0.02
@@ -70,7 +68,7 @@ def test_fan_out_to_five_hundred_viewers(
                     await asyncio.sleep(max(0.0, started + index * WRITE_EVERY_SECONDS - time.monotonic()))
                     commits.append(await asyncio.to_thread(driver.rename_timed, worker, pk, uuid.uuid4().hex))
                 await crowd.settle()
-            pool = await asyncio.to_thread(pool_stats, worker)
+            pool = await asyncio.to_thread(measures.pool_stats, worker, POOLED_PROCESSES)
             ended = crowd.ended()
             frames = [sum(1 for frame in client.frames if frame.event == "refresh") for client in crowd.clients]
             refreshed = list(crowd.refreshed)
@@ -121,24 +119,3 @@ def test_fan_out_to_five_hundred_viewers(
         )
 
     driver.run(scenario())
-
-
-def pool_stats(worker: Worker) -> dict[str, int]:
-    """The counters of the worker's connection pools, each process's since it started: the
-    sum of each counter, and the size of one pool. Each request reaches any one process, so
-    it asks until it has heard from all of them."""
-    by_pid: dict[int, dict[str, int]] = {}
-    for _ in range(POOL_ASKS):
-        status, body = worker.get("/harness/pool/")
-        assert status == HTTPStatus.OK, body
-        stats = json.loads(body)
-        by_pid[stats.pop("pid")] = stats
-        if len(by_pid) == POOLED_PROCESSES:
-            break
-    assert len(by_pid) == POOLED_PROCESSES, f"heard from {len(by_pid)} of {POOLED_PROCESSES} processes"
-    summed: dict[str, int] = {}
-    for stats in by_pid.values():
-        for name, value in stats.items():
-            summed[name] = summed.get(name, 0) + value
-    summed["max_size"] = next(iter(by_pid.values()))["max_size"]
-    return summed

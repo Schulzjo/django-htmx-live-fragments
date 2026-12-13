@@ -14,22 +14,33 @@ from __future__ import annotations
 
 import contextlib
 import resource
+import subprocess
+import time
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import pytest
+import redis
 
+from tests.bus_fixtures import RESTART_SECONDS
+from tests.bus_fixtures import _container_publishing
 from tests.bus_fixtures import _steady_bus  # noqa: F401
 from tests.bus_fixtures import bus_name  # noqa: F401
+from tests.bus_fixtures import bus_proxies  # noqa: F401
 from tests.bus_fixtures import postgres_database  # noqa: F401
 from tests.bus_fixtures import postgres_server  # noqa: F401
+from tests.bus_fixtures import toxiproxy  # noqa: F401
 from tests.capacity import measures
 from tests.capacity import results as recorded
 from tests.pubsub_backends import FORCED
 from tests.workers import Worker
+from tests.workers import serve_options
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Iterator
+
+    from tests.toxiproxy import Proxy
 
 # The bus database the worker selects: `CLIENT LIST` tells its connections from any other
 # client's by it.
@@ -41,6 +52,8 @@ FILE_DESCRIPTORS = 8192
 # pools together stay under PostgreSQL's default 100 connections.
 POOLED_PROCESSES = 4
 POOL_SIZE = 20
+# `rotating_worker`'s settings: a stream rotates every 16 to 24 s, its ids kept recent.
+ROTATING: dict[str, object] = {"HEARTBEAT_SECONDS": 5, "STREAM_MAX_AGE": 20}
 RESULTS = pytest.StashKey["recorded.Results"]()
 
 
@@ -92,12 +105,19 @@ def database_connections(postgres_database: str) -> measures.DatabaseConnections
 
 @contextlib.contextmanager
 def _workers(  # noqa: PLR0913
-    names: list[str], bus_url: str, server: str, database_url: str, *, pool: int | None = None, processes: int = 1
+    names: list[str],
+    bus_url: str,
+    server: str,
+    database_url: str,
+    *,
+    pool: int | None = None,
+    processes: int = 1,
+    options: list[str] | None = None,
 ) -> Iterator[list[Worker]]:
     """Uvicorn servers of the test project on `PubSubBackend` and one PostgreSQL database,
     each of `processes` processes, through Django's connection pool of at most `pool` per
-    process if given, started one after the other (the first migrates it), stopped after
-    the test."""
+    process if given, with more `serve.py` `options`, started one after the other (the
+    first migrates it), stopped after the test."""
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     wanted = FILE_DESCRIPTORS if hard == resource.RLIM_INFINITY else min(FILE_DESCRIPTORS, hard)
     if soft < wanted:
@@ -111,6 +131,7 @@ def _workers(  # noqa: PLR0913
             )
             if pool is not None:
                 worker.arguments += ["--database-pool", str(pool)]
+            worker.arguments += options or []
             cleanup.callback(worker.stop)
             worker.start()
             started.append(worker)
@@ -142,3 +163,91 @@ def capacity_workers(bus_url: str, bus_name: str, postgres_database: str) -> Ite
     deployment."""
     with _workers(["a", "b"], bus_url, bus_name, postgres_database) as (a, b):
         yield a, b
+
+
+@pytest.fixture
+def proxied_pooled_worker(
+    bus_proxies: Callable[[], Proxy],  # noqa: F811
+    bus_url: str,
+    bus_name: str,  # noqa: F811
+    postgres_database: str,  # noqa: F811
+) -> Iterator[Worker]:
+    """`pooled_worker` in the fault-injection setup (docs/spec/acceptance.md#fault-injection):
+    its bus connections go through a Toxiproxy proxy, healed before it stops."""
+    proxy = bus_proxies()
+    with contextlib.ExitStack() as cleanup:
+        workers = cleanup.enter_context(
+            _workers(
+                ["proxied"],
+                proxy.url_for(bus_url),
+                bus_name,
+                postgres_database,
+                pool=POOL_SIZE,
+                processes=POOLED_PROCESSES,
+            )
+        )
+        cleanup.callback(proxy.heal)
+        yield workers[0]
+
+
+@pytest.fixture
+def rotating_worker(bus_url: str, bus_name: str, postgres_database: str) -> Iterator[Worker]:  # noqa: F811
+    """`pooled_worker` with `ROTATING`'s settings."""
+    with _workers(
+        ["rotating"],
+        bus_url,
+        bus_name,
+        postgres_database,
+        pool=POOL_SIZE,
+        processes=POOLED_PROCESSES,
+        options=serve_options(ROTATING),
+    ) as workers:
+        yield workers[0]
+
+
+class BusStop:
+    """Stops and starts the container of the bus server at `url`, as an outage does."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        port = urlsplit(url).port
+        assert port is not None
+        self.container = _container_publishing(port)
+        self.stopped = False
+
+    def stop(self) -> None:
+        self._docker("stop", "--time", "5", self.container)
+        self.stopped = True
+
+    def start(self) -> float:
+        """Starts the server again: when it answered, by `time.monotonic()`."""
+        self._docker("start", self.container)
+        self.stopped = False
+        client = redis.Redis.from_url(self.url, socket_timeout=measures.SECONDS)
+        deadline = time.monotonic() + RESTART_SECONDS
+        try:
+            while True:
+                try:
+                    client.ping()
+                    return time.monotonic()
+                except (redis.ConnectionError, redis.TimeoutError, redis.BusyLoadingError):
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.05)
+        finally:
+            client.close()
+
+    def _docker(self, *arguments: str) -> None:
+        subprocess.run(["docker", *arguments], capture_output=True, check=True, timeout=RESTART_SECONDS)  # noqa: S603, S607
+
+
+@pytest.fixture
+def bus_stop(bus_url: str) -> Iterator[BusStop]:
+    """Stops and starts the bus server's container; started again after the test if it
+    was left stopped."""
+    stop = BusStop(bus_url)
+    try:
+        yield stop
+    finally:
+        if stop.stopped:
+            stop.start()
