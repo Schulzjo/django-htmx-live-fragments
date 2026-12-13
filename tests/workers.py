@@ -52,9 +52,9 @@ class Worker:
     With no `backend`, it serves `MemoryBackend`, as `live_url` does, and with no `database`
     (an SQLite file) or `database_url` (PostgreSQL) on `:memory:`. `proxy` is the Toxiproxy
     proxy its bus connections go through, `database_proxy` its database connections'. With
-    `processes`, that many processes serve its one port, as `uvicorn --workers` does. Each
-    line of its stderr is kept in `logged` and written to this process's, so pytest shows
-    what it logged with the test that failed.
+    `processes`, that many processes serve its one port, as `uvicorn --workers` does: `port`,
+    or one of its own choosing. Each line of its stderr is kept in `logged` and written to
+    this process's, so pytest shows what it logged with the test that failed.
     """
 
     def __init__(  # noqa: PLR0913
@@ -68,11 +68,12 @@ class Worker:
         proxy: Proxy | None = None,
         database_proxy: Proxy | None = None,
         processes: int = 1,
+        port: int = 0,
     ) -> None:
         self.name = name
         self.proxy = proxy
         self.database_proxy = database_proxy
-        self.arguments: list[str] = ["--host", HOST, "--workers", str(processes)]
+        self.arguments: list[str] = ["--host", HOST, "--port", str(port), "--workers", str(processes)]
         if backend is not None:
             self.arguments += ["--backend", backend]
         if backend_url is not None:
