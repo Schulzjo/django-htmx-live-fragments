@@ -17,6 +17,9 @@ EventSource do (docs/spec/client.md, docs/spec/stream.md#stream-lifecycle):
 
 It shows the version of its last marked 200 (`data-lf-version`), and records when that
 changed, each refresh, each reconnect and each rotation, all by `time.monotonic()`.
+
+`Tabs.verify` checks a tab as verify mode does (docs/spec/client.md#verify-mode), the oracle
+the soak runs throughout.
 """
 
 from __future__ import annotations
@@ -36,10 +39,13 @@ from typing import Self
 from urllib.parse import urlencode
 from urllib.parse import urlsplit
 
+from django_live_fragments import conf
 from tests.capacity import driver
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+    from collections.abc import Awaitable
+    from collections.abc import Callable
     from collections.abc import Coroutine
     from types import TracebackType
     from typing import Any
@@ -52,6 +58,12 @@ SPREAD_SECONDS = 5.0
 # refusal up to 60 s (docs/spec/client.md#reconnecting).
 REOPEN_FIRST_SECONDS = (1.0, 10.0)
 REOPEN_AT_MOST_SECONDS = 60.0
+# Verify mode's wait (docs/spec/client.md#verify-mode): T, then until the stream sends an id
+# more than `CATCH_UP_MARGIN` past the fetched render's `data-lf-at`; the check is discarded
+# if none has come 5 s after the healthy stream's bound, counted from the fetch.
+T_SECONDS = 15.0
+MARGIN_MS = conf.CATCH_UP_MARGIN * 1000
+GIVE_UP_SECONDS = conf.Settings.HEARTBEAT_SECONDS + conf.LIVENESS_INTERVAL + conf.CATCH_UP_MARGIN + 5
 _VERSION = re.compile(rb'data-lf-version="([^"]*)"')
 _RENDERED_AT = re.compile(rb'data-lf-at="([0-9]+)"')
 
@@ -85,6 +97,34 @@ class Reconnect:
     opened_at: float | None = None
 
 
+@dataclass(frozen=True)
+class Check:
+    """One check verify mode made of a tab: its outcome, the version the tab showed when it
+    was picked, the version the fetch rendered (`None` if no marked 200 came), and the
+    database's version of the ref read before and after the fetch, if asked for.
+
+    The outcomes: `not picked` (a refresh in flight or pending, the last one failed, or no
+    stream open), `ended` (no marked 200), `fresh` (the versions agree), and after the wait
+    `caught up` (the tab shows another version), `reported` (it still shows the recorded
+    one), `refreshing` (it does, with a refresh in flight or pending, which is the refresh
+    path's to finish) or `discarded` (the stream changed, or no id came in time)."""
+
+    ref: str
+    outcome: str
+    recorded: str | None = None
+    fetched: str | None = None
+    database: tuple[str | None, str | None] | None = None
+
+    @property
+    def differs_from_database(self) -> bool:
+        """The fetched render shows another version than the database gave both before and
+        after the fetch: a fresh render that is itself wrong."""
+        if self.fetched is None or self.database is None:
+            return False
+        before, after = self.database
+        return before == after and self.fetched != before
+
+
 @dataclass
 class _Stream:
     writer: asyncio.StreamWriter
@@ -109,6 +149,11 @@ class Tab:
     connection: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
     in_flight: bool = False
     dirty: bool = False
+    # Refreshes started and not yet ended, their jitter included.
+    pending: int = 0
+    # Streams it has had, and whether one is open now.
+    streams: int = 0
+    streaming: bool = False
 
 
 class Tabs:
@@ -173,6 +218,8 @@ class Tabs:
         self._take(tab, first)
         while True:
             self._streams[id(tab)] = stream
+            tab.streams += 1
+            tab.streaming = True
             rotated, refused = None, False
             async for frame in stream.frames:
                 self._take(tab, frame)
@@ -183,6 +230,7 @@ class Tabs:
             if rotated is not None:
                 stream = rotated
                 continue
+            tab.streaming = False
             stream.writer.close()
             stream = await self._retry(tab, path, refused=refused)
 
@@ -263,25 +311,30 @@ class Tabs:
         if frame.retry is not None:
             tab.retry = int(frame.retry) / 1000
         if frame.event == "refresh" and frame.data and tab.ref in json.loads(frame.data):
+            tab.pending += 1
             self._start(self._refresh_after(tab, random.uniform(0, driver.JITTER_SECONDS), "refresh"))  # noqa: S311
         elif frame.event == "refresh-all":
             tab.refresh_alls.append(time.monotonic())
+            tab.pending += 1
             self._start(self._refresh_after(tab, random.uniform(0, SPREAD_SECONDS), "refresh-all"))  # noqa: S311
 
     async def _refresh_after(self, tab: Tab, delay: float, cause: str) -> None:
-        await asyncio.sleep(delay)
-        if tab.in_flight:
-            tab.dirty = True
-            return
-        tab.in_flight = True
         try:
-            while True:
-                tab.dirty = False
-                tab.refreshes.append(await self._fetch(tab, cause))
-                if not tab.dirty:
-                    break
+            await asyncio.sleep(delay)
+            if tab.in_flight:
+                tab.dirty = True
+                return
+            tab.in_flight = True
+            try:
+                while True:
+                    tab.dirty = False
+                    tab.refreshes.append(await self._fetch(tab, cause))
+                    if not tab.dirty:
+                        break
+            finally:
+                tab.in_flight = False
         finally:
-            tab.in_flight = False
+            tab.pending -= 1
 
     async def _render(self, tab: Tab) -> None:
         refreshed = await self._fetch(tab, "render")
@@ -327,6 +380,62 @@ class Tabs:
             tab.connection = None
         return status, body if headers.get("lf-response") == "1" else None
 
+    async def verify(
+        self,
+        tab: Tab,
+        *,
+        wait: float = T_SECONDS,
+        give_up: float = GIVE_UP_SECONDS,
+        versions: Callable[[str], Awaitable[str | None]] | None = None,
+    ) -> Check:
+        """One check of `tab` as verify mode makes it (docs/spec/client.md#verify-mode), with
+        the database's version read before and after the fetch by `versions`, if given."""
+        if not tab.streaming or tab.pending or _failing(tab):
+            return Check(tab.ref, "not picked")
+        recorded, streams = tab.shown, tab.streams
+        before = await versions(tab.ref) if versions is not None else None
+        fetched_at = time.monotonic()
+        status, body = await self._fetch_alone(tab.ref)
+        database = (before, await versions(tab.ref)) if versions is not None else None
+        version = _VERSION.search(body) if body is not None else None
+        rendered = _RENDERED_AT.search(body) if body is not None else None
+        if status != HTTPStatus.OK or version is None or rendered is None:
+            return Check(tab.ref, "ended", recorded, None, database)
+        fetched = html.unescape(version.group(1).decode())
+        if fetched == recorded:
+            return Check(tab.ref, "fresh", recorded, fetched, database)
+        await asyncio.sleep(wait)
+        past = int(rendered.group(1)) + MARGIN_MS
+        while tab.last_id is None or int(tab.last_id) <= past:
+            if time.monotonic() >= fetched_at + give_up or tab.streams != streams:
+                break
+            await asyncio.sleep(0.05)
+        if tab.streams != streams or not tab.streaming or tab.last_id is None or int(tab.last_id) <= past:
+            outcome = "discarded"
+        elif tab.shown != recorded:
+            outcome = "caught up"
+        elif tab.pending or _failing(tab):
+            outcome = "refreshing"
+        else:
+            outcome = "reported"
+        return Check(tab.ref, outcome, recorded, fetched, database)
+
+    async def _fetch_alone(self, ref: str) -> tuple[int, bytes | None]:
+        """The refresh view's status and, when marked, its body, on a connection of its own:
+        verify mode's `fetch()`, outside htmx and the tab's state."""
+        reader, writer = await asyncio.open_connection(self.host, self.port)
+        try:
+            head = f"GET {driver.refresh_path(ref)} HTTP/1.1\r\nHost: {self.host}:{self.port}\r\n"
+            writer.write(f"{head}Connection: close\r\n\r\n".encode("latin-1"))
+            async with asyncio.timeout(driver.REFRESH_SECONDS):
+                status, headers = await driver._head_fields(reader)  # noqa: SLF001
+                body = await _read_body(reader, headers)
+        except (TimeoutError, OSError, ValueError, IndexError, asyncio.IncompleteReadError):
+            return 0, None
+        finally:
+            writer.close()
+        return status, body if headers.get("lf-response") == "1" else None
+
     async def close(self) -> None:
         """Leaves as closed tabs do: every connection closes."""
         try:
@@ -355,6 +464,11 @@ class Tabs:
         self, kind: type[BaseException] | None, error: BaseException | None, traceback: TracebackType | None
     ) -> None:
         await self.close()
+
+
+def _failing(tab: Tab) -> bool:
+    """Its last refresh failed: the client marks the fragment `data-lf-stale` until one succeeds."""
+    return bool(tab.refreshes) and (tab.refreshes[-1].error is not None or tab.refreshes[-1].status != HTTPStatus.OK)
 
 
 async def _read_body(reader: asyncio.StreamReader, headers: dict[str, str]) -> bytes:

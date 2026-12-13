@@ -27,6 +27,7 @@ uv run pytest -m bus                     # the bus tests; skipped while the vari
 uv run pytest -m browser                 # with these variables, also the fault-injected browser tests
 export LF_TEST_WORKER_HOST=0.0.0.0       # for those, under Linux's Docker: it reaches a worker only on an interface
 uv run pytest -m capacity                # 1,000 streams on one worker, measured; needs the bus and PostgreSQL
+LF_TEST_SOAK_SECONDS=86400 uv run pytest -m capacity tests/capacity/test_soak.py   # the 24-hour soak, by hand
 uv run ruff check . --fix                # lint, with fixes
 uv run ruff format .                     # format (also formats Python blocks in Markdown)
 uv run mypy                              # type-check src/ and tests/, strict
