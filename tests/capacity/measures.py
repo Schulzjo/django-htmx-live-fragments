@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import statistics
 import threading
 import time
 from collections import Counter
@@ -180,3 +181,11 @@ def versions(worker: Worker, refs: list[str]) -> dict[str, str | None]:
         answered = json.loads(body)
         found.update({ref: answered["versions"].get(ref) for ref in batch})
     return found
+
+
+def growth(values: list[float]) -> float:
+    """How much `values` grew, as a share: the median of their last tenth over the median of
+    their first tenth, less one. A median, so that a spike in either tenth moves neither."""
+    tenth = max(1, len(values) // 10)
+    first = statistics.median(values[:tenth])
+    return statistics.median(values[-tenth:]) / first - 1

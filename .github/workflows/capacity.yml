@@ -64,6 +64,8 @@ jobs:
       # `-rfEx` names an unmet *(proposed)* target, which the row reports as an xfail, next to
       # the failures and errors pytest names by default.
       # The bus outage row stops the redis8 container for 30 s (`docker stop`).
+      # The soak runs its default 10 minutes here; a hosted job stops at 6 h, so its 24 h row
+      # runs by hand (tests/capacity/test_soak.py).
       - run: uv run --no-sync pytest -m capacity -rfEx --durations=10
       # The SIGTERM fault row again, on Valkey.
       - if: success() || failure()
