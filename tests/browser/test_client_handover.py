@@ -756,6 +756,7 @@ def room_wrappers(page: Page) -> list[str]:
 
 
 @pytest.mark.spec(STREAM_VIEW)
+@pytest.mark.spec("security.md#attacks-and-expected-results")
 @pytest.mark.required("skipped ref")
 # It waits for a rotation after the revocation: up to two, 4 to 6 s apart.
 @pytest.mark.timeout(45)
