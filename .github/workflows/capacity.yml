@@ -17,13 +17,24 @@ permissions:
 jobs:
   capacity:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # One server: what a stream costs doesn't vary by server the way behaviour does.
+    timeout-minutes: 45
+    # One server for the rows: what a stream costs doesn't vary by server the way behaviour
+    # does. The SIGTERM row is also a fault row, which runs against Redis and Valkey with
+    # Toxiproxy between the workers and the bus (docs/spec/acceptance.md#fault-injection).
     services:
       redis8:
         image: redis:8
         ports: ["16378:6379"]
         options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      valkey8:
+        image: valkey/valkey:8
+        ports: ["16388:6379"]
+        options: --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      # Reaches each server above by its name. Its image has no shell, which a service's
+      # `--health-cmd` needs: a step waits for it instead.
+      toxiproxy:
+        image: ghcr.io/shopify/toxiproxy:2.12.0
+        ports: ["18474:8474", "16400-16409:16400-16409"]
       postgres:
         image: postgres:17
         env:
@@ -34,6 +45,7 @@ jobs:
         options: --health-cmd "pg_isready --username lf" --health-interval 2s --health-timeout 2s --health-retries 15
     env:
       LF_TEST_BUS_URLS: redis8=redis://127.0.0.1:16378/0
+      LF_TEST_TOXIPROXY: http://127.0.0.1:18474
       LF_TEST_POSTGRES: postgres://lf:lf@127.0.0.1:16432/lf
       LF_TEST_CAPACITY_RESULTS: capacity-results.json
     steps:
@@ -46,13 +58,22 @@ jobs:
       - run: uv sync --locked --no-default-groups --group test --group browser
       # Bob's page of the latency row (tests/capacity/test_latency.py).
       - run: uv run --no-sync playwright install --with-deps chromium
+      - name: Wait for Toxiproxy
+        run: curl --silent --fail --retry 30 --retry-delay 1 --retry-all-errors "$LF_TEST_TOXIPROXY/version"
       # The results go to the job's summary and to the file kept below, also when a target fails.
       # `-rfEx` names an unmet *(proposed)* target, which the row reports as an xfail, next to
       # the failures and errors pytest names by default.
+      # The bus outage row stops the redis8 container for 30 s (`docker stop`).
       - run: uv run --no-sync pytest -m capacity -rfEx --durations=10
+      # The SIGTERM fault row again, on Valkey.
+      - if: success() || failure()
+        run: uv run --no-sync pytest -m capacity -rfEx tests/capacity/test_restarts.py
+        env:
+          LF_TEST_BUS_URLS: valkey8=redis://127.0.0.1:16388/0
+          LF_TEST_CAPACITY_RESULTS: capacity-results-valkey8.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: capacity-results
-          path: capacity-results.json
+          path: capacity-results*.json
           if-no-files-found: ignore
