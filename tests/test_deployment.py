@@ -1,0 +1,192 @@
+"""The deployment docs state the requirements and show the configurations CI runs.
+
+`docs/deployment.md` is the page backends.md and security.md call "the deployment docs".
+Its nginx and Caddy blocks are `tests/proxies/`, byte for byte, which the proxy tests run
+(tests/browser/test_proxies.py), so the docs are verified by deploying from them.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import shlex
+from pathlib import Path
+
+import pytest
+from uvicorn.main import main as uvicorn_cli
+
+from django_live_fragments import conf
+from django_live_fragments import stream
+from tests.browser import serve
+from tests.conformance import FENCE
+from tests.conformance import HEADING
+from tests.conformance import LINK_TARGET
+from tests.conformance import anchors
+from tests.conformance import prose_lines
+
+ROOT = Path(__file__).resolve().parent.parent
+PAGE = ROOT / "docs" / "deployment.md"
+SPEC = ROOT / "docs" / "spec"
+PROXIES = ROOT / "tests" / "proxies"
+
+MUST_PROVIDE = "backends.md#what-the-bus-and-the-database-must-provide"
+PER_IP = "security.md#a-limit-on-concurrent-streams"
+DEPLOYMENT = "acceptance.md#compatibility"
+SHUTDOWN = "stream.md#stream-lifecycle"
+STREAM_MAX_AGE = "settings.md#settings"
+
+# The limit the docs give, which tests/browser/test_proxies.py also opens streams up to.
+STREAMS_PER_IP = 50
+# The bullets of backends.md#what-the-bus-and-the-database-must-provide.
+REQUIREMENTS = 4
+# What only each requirement says: the eviction policies are easy to swap.
+PHRASES = {
+    "A refresh reads committed data": re.compile(r"Route fragment reads to the primary, or to replicas that never lag"),
+    "One bus per project": re.compile(r"ignore the database number in `BACKEND_URL`"),
+    "No eviction of the package's keys": re.compile(
+        r"`volatile-\*` eviction policy evicts exactly those\s+keys"
+        r".*`allkeys-\*` policy can also evict the\s+marker `lf:alive`"
+        r".*maxmemory-policy noeviction",
+        re.DOTALL,
+    ),
+    "No cluster mode": re.compile(r"`MGET`.*Cluster refuses.*Use a single server", re.DOTALL),
+}
+BOLD_LEAD = re.compile(r"- \*\*(?P<lead>[^*]+?)\.\*\*")
+
+
+def _text() -> str:
+    assert PAGE.is_file(), "docs/deployment.md is missing"
+    return PAGE.read_text(encoding="utf-8")
+
+
+def _headings() -> list[str]:
+    return [match["title"] for _, line in prose_lines(_text()) if (match := HEADING.fullmatch(line))]
+
+
+def _blocks(info: str) -> list[str]:
+    """The content of each fenced block of the page whose info string is `info`."""
+    found: list[str] = []
+    lines: list[str] | None = None
+    fence = ""
+    for line in _text().splitlines(keepends=True):
+        if lines is None:
+            if (match := FENCE.match(line)) and line.strip()[len(match["fence"]) :] == info:
+                lines, fence = [], match["fence"]
+        elif line.strip() == fence:
+            found.append("".join(lines))
+            lines = None
+        elif lines is not None:
+            lines.append(line)
+    return found
+
+
+def _section(path: Path, heading: str) -> str:
+    """The text of the `## heading` section of a Markdown file."""
+    text = path.read_text(encoding="utf-8")
+    start = text.index(f"\n## {heading}\n")
+    end = text.find("\n## ", start + 1)
+    return text[start : end if end != -1 else None]
+
+
+@pytest.mark.spec(MUST_PROVIDE)
+def test_the_deployment_docs_state_each_bus_and_database_requirement() -> None:
+    leads = BOLD_LEAD.findall(_section(SPEC / "backends.md", "What the bus and the database must provide"))
+    headings = _headings()
+
+    assert len(leads) == REQUIREMENTS
+    assert [lead for lead in leads if lead not in headings] == []
+    assert {lead: _subsection(lead) for lead in leads} == {
+        lead: _subsection(lead) for lead, phrase in PHRASES.items() if phrase.search(_subsection(lead))
+    }
+
+
+def _subsection(heading: str) -> str:
+    """The text of the page's `### heading` section."""
+    text = _text()
+    start = text.index(f"\n### {heading}\n")
+    end = min(found for mark in ("\n## ", "\n### ") if (found := text.find(mark, start + 1)) != -1)
+    return text[start:end]
+
+
+@pytest.mark.spec(DEPLOYMENT)
+@pytest.mark.parametrize(("info", "file"), [("nginx", "nginx.conf"), ("caddyfile", "Caddyfile")])
+def test_the_proxy_configuration_is_the_one_ci_runs(info: str, file: str) -> None:
+    assert _blocks(info) == [(PROXIES / file).read_text(encoding="utf-8")]
+
+
+@pytest.mark.spec(SHUTDOWN)
+def test_the_uvicorn_command_is_accepted_and_closes_streams_when_it_stops() -> None:
+    (block,) = [block for block in _blocks("bash") if block.startswith("uvicorn ")]
+    command = shlex.split(block, comments=True)
+
+    context = uvicorn_cli.make_context("uvicorn", command[1:])
+
+    assert context.params["app"].endswith(":application")
+    # The tests' workers stop within the same grace (tests/browser/serve.py).
+    assert context.params["timeout_graceful_shutdown"] == serve.GRACEFUL_SHUTDOWN_SECONDS
+
+
+@pytest.mark.spec(PER_IP)
+def test_nginx_limits_streams_per_ip_and_nothing_else() -> None:
+    config = (PROXIES / "nginx.conf").read_text(encoding="utf-8")
+    zone = re.search(r"^limit_conn_zone \$binary_remote_addr zone=(?P<zone>\w+):\w+;$", config, re.MULTILINE)
+    assert zone
+    locations = dict(re.findall(r"^    location (\S+) \{\n(.*?)^    \}", config, re.MULTILINE | re.DOTALL))
+
+    assert f"limit_conn {zone['zone']} {STREAMS_PER_IP};" in locations["/_live/stream/"]
+    assert "limit_conn " not in locations["/"]
+    assert config.count("limit_conn ") == 1
+
+
+@pytest.mark.spec(PER_IP)
+def test_the_docs_say_where_caddy_gets_a_per_ip_limit() -> None:
+    (section,) = [title for title in _headings() if title == "A limit on streams per IP"]
+    text = _section(PAGE, section)
+
+    assert "limit_conn" in text
+    assert "caddy-ratelimit" in text
+    # Behind a load balancer, nginx sees one address unless it reads the client's.
+    assert "real_ip_header X-Forwarded-For" in text
+
+
+@pytest.mark.spec(DEPLOYMENT)
+@pytest.mark.parametrize(
+    ("proxy", "snippet"),
+    [
+        ("nginx", "location /static/ {\n    alias /path/to/STATIC_ROOT/;\n}\n"),
+        ("Caddy", "handle_path /static/* {\n\troot * /path/to/STATIC_ROOT\n\tfile_server\n}\n"),
+    ],
+)
+def test_the_docs_say_how_the_proxy_serves_static_files(proxy: str, snippet: str) -> None:
+    # The proxies CI runs pass `/static/` to the test project, which serves it itself.
+    assert f"```\n{snippet}```\n" in _section(PAGE, proxy)
+
+
+@pytest.mark.spec(STREAM_MAX_AGE)
+def test_the_lifetime_of_a_stream_in_the_docs_follows_the_default() -> None:
+    longest = conf.Settings().STREAM_MAX_AGE * stream.ROTATE_SPREAD[1] + stream.ROTATE_GRACE
+
+    # Cloud Run's request timeout, and the largest STREAM_MAX_AGE, in tens, whose streams end within it.
+    cloud_run = 300
+    fits = math.floor((cloud_run - stream.ROTATE_GRACE) / stream.ROTATE_SPREAD[1] / 10) * 10
+    text = _section(PAGE, "`STREAM_MAX_AGE` and the platform's request timeout")
+
+    assert f"{longest:,.0f} s" in text
+    assert f"Cloud Run's defaults to {cloud_run} s" in text
+    assert f"set `STREAM_MAX_AGE` to {fits} or less" in text
+
+
+@pytest.mark.spec(DEPLOYMENT)
+def test_every_link_in_the_deployment_docs_resolves() -> None:
+    broken = []
+    for _, line in prose_lines(_text()):
+        for match in LINK_TARGET.finditer(line):
+            target = match["target"]
+            if target.startswith(("http://", "https://")):
+                continue
+            file, _, fragment = target.partition("#")
+            path = (PAGE.parent / file).resolve() if file else PAGE
+            if not path.is_file() or (fragment and fragment not in anchors(path.read_text(encoding="utf-8"))):
+                broken.append(target)
+
+    assert broken == []
