@@ -1,0 +1,76 @@
+name: release-candidate
+
+# The wheel as a user gets it (docs/spec/acceptance.md#packaging-and-documentation): built,
+# published to TestPyPI, downloaded back, and run through the README's quick start in a
+# fresh project. Run by hand for each release candidate, from the commit to release: TestPyPI
+# refuses a version it already has, so each run needs a new `__version__`.
+#
+# Publishing uses trusted publishing: TestPyPI's project must name this repository, this
+# workflow file and the environment `testpypi` as a trusted publisher.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: testpypi
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      wheel: ${{ steps.built.outputs.wheel }}
+      sha256: ${{ steps.built.outputs.sha256 }}
+      version: ${{ steps.built.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv build
+      - run: uvx twine check --strict dist/*
+      - run: uv run --no-project --python 3.12 tests/quickstart.py wheel dist/*.whl
+      - id: built
+        run: |
+          wheel=$(basename dist/*.whl)
+          echo "wheel=$wheel" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "dist/$wheel" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "version=$(echo "$wheel" | cut -d- -f2)" >> "$GITHUB_OUTPUT"
+      - run: uv publish --trusted-publishing always --publish-url https://test.pypi.org/legacy/
+
+  install:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The bus the README's quick start names, valkey://localhost:6379/0 (tests/quickstart.py).
+    services:
+      valkey:
+        image: valkey/valkey:8
+        ports: ["6379:6379"]
+        options: --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+    env:
+      WHEEL: ${{ needs.publish.outputs.wheel }}
+      SHA256: ${{ needs.publish.outputs.sha256 }}
+      VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      # Only the project's own wheel comes from TestPyPI, which anyone can upload to: its
+      # dependencies come from PyPI when the quick start installs it. A new upload can take a
+      # minute to appear in the index.
+      - name: Download the wheel from TestPyPI
+        run: |
+          for attempt in $(seq 1 20); do
+            if uvx pip download --no-deps --only-binary :all: --index-url https://test.pypi.org/simple/ \
+                --dest from-testpypi "django-htmx-live-fragments==$VERSION"; then
+              break
+            fi
+            sleep 15
+          done
+          test -f "from-testpypi/$WHEEL"
+          echo "$SHA256  from-testpypi/$WHEEL" | sha256sum --check
+      - name: The README's quick start runs on the wheel from TestPyPI
+        run: uv run --no-project --python 3.12 tests/quickstart.py run "from-testpypi/$WHEEL"
+      - name: Every release of redis and valkey the extras allow is MIT
+        run: uv run --no-project --with packaging python tests/licences.py
