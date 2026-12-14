@@ -29,6 +29,10 @@ jobs:
       - run: uv sync --locked
       # Every hook, so CI enforces exactly what a local commit does (ruff and mypy included).
       - run: uv run --frozen pre-commit run --all-files --show-diff-on-failure
+      # Every spec section not in EXEMPT has a marked test, and every required test is
+      # written (tests/conformance.py). This job syncs every group, so the browser tests are
+      # collected too; `--spec-report` runs none.
+      - run: uv run --frozen pytest --spec-strict --spec-report
 
   test:
     name: test (py${{ matrix.python }}, django ${{ matrix.django }})
