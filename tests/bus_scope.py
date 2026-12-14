@@ -45,6 +45,8 @@ SKIP_SAFE = (
     "src/django_live_fragments/static/*",
     "tests/project/testapp/static/*",
     "tests/browser/*",
+    # The proxies' configurations, which only the browser tests run behind.
+    "tests/proxies/*",
 )
 # A module right under `tests/`, never one of `tests/bus/` or `tests/project/`.
 _TEST_MODULE = re.compile(r"tests/[^/]+\.py")

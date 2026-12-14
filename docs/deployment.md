@@ -1,0 +1,220 @@
+# Deploying
+
+What a deployment of `django-htmx-live-fragments` needs, and configurations for uvicorn,
+nginx and Caddy. CI runs the nginx and Caddy configurations below, byte for byte, in front
+of uvicorn, with ten tabs of one browser kept live behind each. Every requirement here
+breaks a refresh or catch-up *silently* when it doesn't hold: no error, just a fragment
+that stays stale.
+
+## Requirements
+
+### An ASGI server that closes streams when it stops
+
+The package is ASGI only: under WSGI the stream view raises `ImproperlyConfigured`. Each
+open tab holds one stream, which ends only when the browser leaves or the stream rotates.
+A worker that waits for its open requests to finish before it stops waits until it is
+killed, so the server must close them after a grace period: uvicorn's
+`--timeout-graceful-shutdown` ([below](#uvicorn)). The browsers then reconnect, spread over
+the stream's `retry:` range, to the workers still running, and catch up on what they missed
+([stream.md](spec/stream.md#stream-lifecycle)).
+
+### HTTP/2 between the browser and the edge
+
+A browser opens about six HTTP/1.1 connections per origin, shared by all its tabs, and
+each tab's stream holds one. From the sixth tab of a site, no page load or refresh of it
+gets a connection, in any tab, in Chromium and Safari. Over HTTP/2 every request shares one connection. uvicorn
+speaks only HTTP/1.1, so put a proxy that speaks HTTP/2 to the browser in front of it:
+nginx or Caddy below, or a load balancer that does. Browsers speak HTTP/2 only over TLS.
+Under uvicorn alone, in development, keep to four tabs
+([backends.md](spec/backends.md#what-a-backend-does), "the limits").
+
+### File descriptors, threads and memory per worker
+
+Each open stream costs a worker one socket, one idle thread (Django's ASGI handler keeps a
+thread per request until the response ends) and some tens of KB of memory. Raise
+`ulimit -n` and `ulimit -u` (a container's `pids` limit) above the streams a worker serves,
+with room for the refreshes. What sizes a deployment more than the number of connections
+is the refresh load: writes per second to a topic × viewers of that topic × fragments on
+their page bound to it ([backends.md](spec/backends.md#what-a-backend-does)).
+
+### A refresh reads committed data
+
+`refresh()` publishes after the transaction commits, and every browser showing the topic
+fetches the fragment again at once. A refresh that reads the primary sees the write. One
+that reads a replica a second behind renders the old state, and nothing refreshes it
+again. Route fragment reads to the primary, or to replicas that never lag.
+
+### One bus per project
+
+Pub/sub channels ignore the database number in `BACKEND_URL` (`/0`, `/1`), while the
+times the package stores respect it. Two projects, or staging and production, on one
+Valkey or Redis server trigger each other's refreshes but catch up only from their own
+times. Give each project its own server.
+
+### No eviction of the package's keys
+
+Catch-up reads the time each topic was last published from keys the package keeps on the
+bus, `lf:last:*`, each with an expiry. A `volatile-*` eviction policy evicts exactly those
+keys, and catch-up then misses their publishes. An `allkeys-*` policy can also evict the
+marker `lf:alive`, which costs every browser a needless refresh of everything. Set
+
+```
+maxmemory-policy noeviction
+```
+
+or give the bus enough memory that eviction never starts, and monitor its memory: a full
+bus under `noeviction` refuses every publish, each logged as an `ERROR` on
+`django_live_fragments`, and their fragments stay stale until their topics are published
+again.
+
+### No cluster mode
+
+Catch-up reads many keys in one `MGET`, which a Valkey or Redis Cluster refuses when the
+keys live on different nodes. Use a single server (with a replica for failover, if you
+like).
+
+## uvicorn
+
+```bash
+uvicorn mysite.asgi:application --host 127.0.0.1 --port 8000 --workers 4 --timeout-graceful-shutdown 5
+```
+
+With more than one worker process, configure `PubSubBackend`: `MemoryBackend` delivers a
+publish only to the streams of the process that made it, and the deploy check
+`manage.py check --deploy` warns while it is configured. uvicorn serves no static files:
+serve `STATIC_ROOT` from the proxy, or with WhiteNoise, as for any Django project. Without
+it, the client script 404s and no fragment on the page is live.
+
+## nginx
+
+This goes inside nginx's `http` block, for example as a file in `conf.d/`. Change the
+upstream's address to where uvicorn listens, `server_name` to your domain, the certificate
+to your own, and `/_live/` to the path you include the package's URLs at.
+
+```nginx
+# nginx in front of uvicorn: HTTP/2 and TLS to the browser, HTTP/1.1 to uvicorn. This file
+# goes inside nginx's `http` block (the image includes it from conf.d/).
+# The stream needs no buffering setting here: its `X-Accel-Buffering: no` stops nginx
+# buffering it, and its heartbeat (25 s) comes well within `proxy_read_timeout` (60 s).
+# `large_client_header_buffers` keeps its default (4 8k), which bounds the request line.
+
+# At most 50 open streams per client address; every other request is unlimited.
+limit_conn_zone $binary_remote_addr zone=streams:10m;
+
+upstream django {
+    # Where uvicorn listens. The tests run nginx in Docker and uvicorn on its host, port 16450;
+    # on one machine this is 127.0.0.1 and uvicorn's --port.
+    server host.docker.internal:16450;
+    keepalive 16;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name localhost;
+
+    # A browser speaks HTTP/2 only over TLS. The tests make a self-signed certificate when
+    # the container starts (certificate.sh); a deployment names its own.
+    ssl_certificate /etc/nginx/certs/localhost.crt;
+    ssl_certificate_key /etc/nginx/certs/localhost.key;
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    # The stream view: the path the package's URLs are included at, then `stream/`.
+    location /_live/stream/ {
+        limit_conn streams 50;
+        limit_conn_status 429;
+        proxy_pass http://django;
+    }
+
+    location / {
+        proxy_pass http://django;
+    }
+}
+```
+
+The stream sends `X-Accel-Buffering: no`, so nginx passes each frame on as it comes, and
+its heartbeat every 25 s keeps it within nginx's `proxy_read_timeout` (60 s). Keep
+`large_client_header_buffers` at its default, or larger: the client keeps the stream's URL
+within 6,000 bytes, which fits the default.
+
+The block passes `/static/` to Django, because the tests' project serves its own static
+files. Yours doesn't under uvicorn: add a location for them to the `server` block, unless
+WhiteNoise serves them.
+
+```
+location /static/ {
+    alias /path/to/STATIC_ROOT/;
+}
+```
+
+## Caddy
+
+Change `localhost` to your domain, and the upstream's address to where uvicorn listens.
+Caddy gets a certificate for the domain and speaks HTTP/2 by default. As with nginx, the
+block passes `/static/` to Django; inside the site block, before `reverse_proxy`, serve
+your `STATIC_ROOT` unless WhiteNoise does:
+
+```
+handle_path /static/* {
+	root * /path/to/STATIC_ROOT
+	file_server
+}
+```
+
+```caddyfile
+# Caddy in front of uvicorn: HTTP/2 and TLS to the browser, HTTP/1.1 to uvicorn. Caddy
+# flushes a `text/event-stream` response as it comes, so the stream needs nothing here.
+
+localhost {
+	# A certificate from Caddy's own local CA, as it gives `localhost`; a deployment names
+	# its domain instead, and Caddy gets a certificate for it.
+	tls internal
+	# Where uvicorn listens. The tests run Caddy in Docker and uvicorn on its host, port
+	# 16450; on one machine this is 127.0.0.1 and uvicorn's --port.
+	reverse_proxy host.docker.internal:16450
+}
+```
+
+## A limit on streams per IP
+
+The package doesn't limit how many streams one user or address opens, and each connect
+runs `allowed()` for up to 200 refs ([security.md](spec/security.md#a-limit-on-concurrent-streams)).
+Limit them at the proxy.
+
+- **nginx:** the configuration above allows 50 open streams per client address, with
+  `limit_conn_zone` and `limit_conn` on the stream's location only, and answers the next
+  with 429. Over HTTP/2, nginx counts each request as a connection, so the limit counts
+  streams, not browsers. Each tab holds one stream, and two for a moment while it rotates;
+  refreshes and page loads aren't limited. Users behind one NAT, such as an office, share
+  an address: raise the number to fit them. The browser reopens a refused stream after a
+  pause and keeps trying.
+- **Behind a load balancer or CDN,** nginx sees the balancer's address, and the limit
+  applies to the whole site at once: past 50 streams every new tab's stream is refused.
+  Let nginx read the client's address from the header the balancer sets, with
+  `set_real_ip_from <the balancer's addresses>;` and
+  `real_ip_header X-Forwarded-For;` in the `server` block, or set the limit on the
+  balancer instead.
+- **Caddy** has no limit on open connections built in. The `caddy-ratelimit` plugin, in a
+  Caddy built with `xcaddy`, limits the rate of requests per address, which bounds how
+  fast streams are opened rather than how many stay open. Otherwise, set the limit at the
+  load balancer or firewall in front of Caddy.
+
+## `STREAM_MAX_AGE` and the platform's request timeout
+
+A stream rotates after `STREAM_MAX_AGE` seconds, randomised by ±20%, and the server closes
+it 10 s after asking the browser to rotate. So a stream lasts at most `STREAM_MAX_AGE` ×
+1.2 + 10 s: 1,090 s at the default of 900. A platform that ends requests sooner cuts the
+stream off first. The browser reconnects and catches up, so nothing is lost, but every
+tab then reconnects on the platform's schedule rather than a spread-out one, and a revoked
+user keeps the subscription for as long as the platform's timeout rather than the
+package's ([security.md](spec/security.md#trust-model), the revocation bound).
+
+Keep that bound below the platform's request timeout. Cloud Run's defaults to 300 s, so
+there either raise it above 1,090 s or set `STREAM_MAX_AGE` to 240 or less, in
+`LIVE_FRAGMENTS` ([settings.md](spec/settings.md#settings)). nginx and Caddy end no
+stream that still sends heartbeats.

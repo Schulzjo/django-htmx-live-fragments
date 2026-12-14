@@ -10,6 +10,7 @@ context accepts the proxies' test certificates.
 from __future__ import annotations
 
 import os
+import shlex
 import ssl
 import time
 import urllib.request
@@ -19,7 +20,9 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 import pytest
+from uvicorn.main import main as uvicorn_cli
 
+from tests.browser import serve
 from tests.browser.probes import Probes
 from tests.browser.probes import audit
 from tests.browser.probes import open_page
@@ -28,6 +31,8 @@ from tests.browser.probes import until_ended
 from tests.browser.streams import query
 from tests.browser.streams import streams
 from tests.bus_fixtures import _missing
+from tests.sse import now_ms
+from tests.test_deployment import blocks
 from tests.workers import Worker
 
 if TYPE_CHECKING:
@@ -49,10 +54,14 @@ STALL_MS = 10_000
 # A warning the worker logged reaches its stderr within milliseconds; a loaded runner, a second.
 LOGGED_SECONDS = 5
 TABS = 10
+# nginx's `limit_conn` on the stream location (tests/proxies/nginx.conf, docs/deployment.md).
+STREAMS_PER_IP = 50
 
 PROXY_ROW = "acceptance.md#capacity-and-endurance"
 DEPLOYMENT = "acceptance.md#compatibility"
 LIMITS = "stream.md#limits-on-the-connect-path"
+PER_IP = "security.md#a-limit-on-concurrent-streams"
+SHUTDOWN = "stream.md#stream-lifecycle"
 
 
 def _proxies() -> dict[str, str]:
@@ -79,16 +88,21 @@ def proxied(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Worker]:
         worker.stop()
 
 
+def _unverified() -> ssl.SSLContext:
+    """A TLS context that accepts the proxies' test certificates, as the browser context does."""
+    unverified = ssl.create_default_context()
+    unverified.check_hostname = False
+    unverified.verify_mode = ssl.CERT_NONE
+    return unverified
+
+
 def behind(name: str) -> str:
     """The base URL of the proxy `name`, once it answers for the worker behind it."""
     url = _proxies().get(name)
     if url is None:
         _missing(f"{VARIABLE} names no {name}: run `docker compose up -d` and set it as AGENTS.md shows")
     assert url is not None
-    # The test certificate is accepted as it is, as the browser context accepts it.
-    unverified = ssl.create_default_context()
-    unverified.check_hostname = False
-    unverified.verify_mode = ssl.CERT_NONE
+    unverified = _unverified()
     deadline = time.monotonic() + READY_SECONDS
     while True:
         try:
@@ -208,3 +222,55 @@ def test_the_url_budget_behind_nginx_with_its_default_buffers(proxied: Worker, c
     probes.publish(keys[0])
     assert [request["status"] for request in until_ended(page, keys[0], 1)] == [200]
     page.wait_for_function("(key) => lf.W(key)?.querySelector(':scope > .n')?.textContent === '1'", arg=keys[0])
+
+
+@pytest.mark.spec(PER_IP)
+@pytest.mark.timeout(120)
+def test_nginx_refuses_a_stream_past_the_per_ip_limit(proxied: Worker, context: BrowserContext) -> None:
+    del proxied
+    base = behind("nginx")
+    page = context.new_page()
+    probes = Probes(page, base)
+    key = probes.new()
+    page.goto(f"{base}/harness/process/")
+    assert protocol(page) == "h2"
+    stream = f"/_live/stream/?f=testapp.probe:{key}&since={now_ms()}"
+
+    # Every request of the page shares its one HTTP/2 connection, where nginx counts each
+    # request as a connection of its own.
+    statuses = page.evaluate(
+        """async ({stream, refresh, limit}) => {
+          window.held = [];
+          const open = async (url) => {
+            const abort = new AbortController();
+            window.held.push(abort);
+            const response = await fetch(url, {signal: abort.signal});
+            return response.status;
+          };
+          const streams = await Promise.all(Array.from({length: limit}, () => open(stream)));
+          const refused = await open(stream);
+          // The refresh view shares the package's prefix; refreshes aren't limited.
+          const refreshed = await open(refresh);
+          window.held.forEach((abort) => abort.abort());
+          return {streams, refused, refreshed};
+        }""",
+        {"stream": stream, "refresh": f"/_live/f/testapp.probe/{key}/", "limit": STREAMS_PER_IP},
+    )
+
+    assert statuses == {
+        "streams": [HTTPStatus.OK] * STREAMS_PER_IP,
+        "refused": HTTPStatus.TOO_MANY_REQUESTS,
+        "refreshed": HTTPStatus.OK,
+    }
+
+
+@pytest.mark.spec(SHUTDOWN)
+def test_the_uvicorn_command_is_accepted_and_closes_streams_when_it_stops() -> None:
+    (block,) = [block for block in blocks("bash") if block.startswith("uvicorn ")]
+    command = shlex.split(block, comments=True)
+
+    context = uvicorn_cli.make_context("uvicorn", command[1:])
+
+    assert context.params["app"].endswith(":application")
+    # The workers behind the proxies stop within the same grace (serve.py).
+    assert context.params["timeout_graceful_shutdown"] == serve.GRACEFUL_SHUTDOWN_SECONDS
