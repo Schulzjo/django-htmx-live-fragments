@@ -2,8 +2,7 @@
 
 Server-rendered Django fragments that refresh live when your data changes.
 
-> **Status: pre-alpha.** Nothing here is usable yet. The API below is the design being
-> built, and it will change without notice until 0.1.0.
+> **Status: pre-release.** The API below may still change until 0.1.0.
 
 **ASGI only.** The package holds one long-lived connection per open page, which needs an
 async server (uvicorn, Daphne, Hypercorn, Granian). Under WSGI, every open tab would hold a
@@ -66,6 +65,7 @@ from .topics import room_messages
 class RoomMessages(LiveFragment):
     name = "chat.messages"
     template = "chat/_messages.html"
+    key_type = int  # the room's pk: a key that isn't one is a 404, never a 500
 
     def allowed(self) -> bool:  # required; `return True` means public
         return self.room is not None
@@ -81,6 +81,13 @@ class RoomMessages(LiveFragment):
         # Look the key up inside what this user may already see,
         # so another user's room is simply not found.
         return rooms_for(self.request.user).filter(pk=self.key).first()
+```
+
+**Its template** is an ordinary one:
+
+```django
+{# chat/templates/chat/_messages.html #}
+{% for message in messages %}<p>{{ message.author }}: {{ message.text }}</p>{% endfor %}
 ```
 
 **Render it**, and load the client once in your base template's `<head>`:
@@ -113,6 +120,12 @@ def post_message(room, author, text):
 ```
 
 Every browser showing room 2's messages now updates.
+
+**Run it under an ASGI server.** In development, `uvicorn mysite.asgi:application --reload`,
+with static files served through `staticfiles_urlpatterns()`, since uvicorn serves none; in
+production, as [the deployment docs](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/deployment.md)
+show. `runserver` is WSGI unless `daphne` is installed and listed first in
+`INSTALLED_APPS`, and under WSGI the stream raises `ImproperlyConfigured`.
 
 **Your own htmx inside a fragment** works as anywhere else, with one difference: nine
 attributes, among them `hx-target`, `hx-swap` and `hx-confirm`, are not inherited across a
@@ -151,12 +164,21 @@ wrong exactly where it matters — aggregates, permissions, joins.
 - Python 3.12+
 - Django 5.2 LTS, 6.0 or 6.1
 - htmx 2.0.4 or a later 2.x on the page
-- An ASGI server, with HTTP/2 between the browser and the server or its proxy
+- An ASGI server that closes open streams when it stops (uvicorn:
+  `--timeout-graceful-shutdown`), with HTTP/2 between the browser and the server or its
+  proxy
 - Templates rendered with the request (`render(request, …)`)
-- For more than one process: Valkey or Redis
+- For more than one process: Valkey or Redis, one bus per project, with no eviction and
+  no cluster mode
 
 ## Documentation
 
+- [Reference](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/reference.md):
+  every name, setting, check, URL and event
+- [Deployment](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/deployment.md):
+  the requirements, and uvicorn, nginx and Caddy configurations
+- [Threat model](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/threat-model.md):
+  what an attacker can and can't do
 - [Specification](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/spec/index.md):
   what the package does, precisely
 - [Decisions](https://github.com/Schulzjo/django-htmx-live-fragments/tree/main/docs/decisions):
