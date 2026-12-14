@@ -103,6 +103,12 @@ jobs:
         image: ghcr.io/shopify/toxiproxy:2.12.0
         ports: ["18474:8474", "16400-16409:16400-16409"]
         options: --add-host=host.docker.internal:host-gateway
+      # The bus the README's quick start names, valkey://localhost:6379/0
+      # (tests/browser/test_quickstart.py).
+      readme-valkey:
+        image: valkey/valkey:8
+        ports: ["6379:6379"]
+        options: --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
     env:
       LF_TEST_HTMX: ${{ matrix.htmx }}
       LF_TEST_BUS_URLS: redis8=redis://127.0.0.1:16378/0,valkey8=redis://127.0.0.1:16388/0
@@ -216,19 +222,22 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The bus the README's quick start names, valkey://localhost:6379/0 (tests/quickstart.py).
+    services:
+      valkey:
+        image: valkey/valkey:8
+        ports: ["6379:6379"]
+        options: --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv build
       - run: uvx twine check --strict dist/*
-      - name: The wheel installs on its own and ships py.typed
-        run: |
-          uv venv --python 3.12 /tmp/wheel-check
-          uv pip install --python /tmp/wheel-check dist/*.whl
-          /tmp/wheel-check/bin/python - <<'EOF'
-          import pathlib
-          import django_live_fragments
-          root = pathlib.Path(django_live_fragments.__file__).parent
-          assert (root / "py.typed").is_file(), "py.typed is missing from the wheel"
-          print("installed", django_live_fragments.__version__, "from", root)
-          EOF
+      # docs/spec/acceptance.md#packaging-and-documentation: the JS asset and py.typed, then the
+      # README's quick start, unchanged, in a fresh venv and project on the oldest Python.
+      - name: The wheel ships client.js and py.typed
+        run: uv run --no-project --python 3.12 tests/quickstart.py wheel dist/*.whl
+      - name: The README's quick start runs on the installed wheel
+        run: uv run --no-project --python 3.12 tests/quickstart.py run dist/*.whl
+      - name: Every release of redis and valkey the extras allow is MIT
+        run: uv run --no-project --with packaging python tests/licences.py

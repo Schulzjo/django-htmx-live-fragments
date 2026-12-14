@@ -36,6 +36,8 @@ LIVE_FRAGMENTS = {
 }
 
 # urls.py
+from django.urls import include, path
+
 urlpatterns = [
     ...,
     path("_live/", include("django_live_fragments.urls")),

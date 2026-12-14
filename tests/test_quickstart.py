@@ -1,0 +1,215 @@
+"""The README's quick start, applied unchanged to a fresh project, and the wheel's contents.
+
+`tests/quickstart.py` is what CI's package job and the release-candidate workflow run on
+a built wheel, installed in a fresh venv and served under uvicorn. These tests run the
+parts that need no network, no bus and no server: reading the README, applying it to a
+fresh `startproject` with this venv's Django, and checking a wheel's file list.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import time
+import tomllib
+import zipfile
+from typing import TYPE_CHECKING
+
+import pytest
+
+from tests import quickstart
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+PACKAGING = "acceptance.md#packaging-and-documentation"
+
+# The blocks the quick start has today: an extractor that finds fewer has stopped reading it.
+FILES = {
+    "mysite/settings.py",
+    "mysite/urls.py",
+    "chat/topics.py",
+    "chat/fragments.py",
+    "chat/templates/chat/_messages.html",
+    "chat/templates/chat/rooms.html",
+    "chat/services.py",
+}
+
+
+def _manage(project: Path, *args: str) -> str:
+    # pytest-django exports the test project's settings; manage.py only sets a default.
+    env = {name: value for name, value in os.environ.items() if name != "DJANGO_SETTINGS_MODULE"}
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "manage.py", *args],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, f"manage.py {' '.join(args)}:\n{result.stdout}\n{result.stderr}"
+    return result.stdout + result.stderr
+
+
+@pytest.mark.spec(PACKAGING)
+@pytest.mark.timeout(90)
+def test_the_quick_start_applies_unchanged_and_passes_check(tmp_path: Path) -> None:
+    project = quickstart.create_project(sys.executable, tmp_path)
+
+    _manage(project, "makemigrations", "chat")
+    _manage(project, "migrate")
+    output = _manage(project, "check")
+    assert "System check identified no issues" in output
+    for placement in quickstart.placements(quickstart.quick_start_blocks(quickstart.README.read_text())):
+        written = (project / placement.path).read_text()
+        assert quickstart.unelided(placement.text) in written, placement.path
+    settings = (project / "mysite" / "settings.py").read_text()
+    assert '"BACKEND": "django_live_fragments.backends.pubsub.PubSubBackend"' in settings
+
+
+@pytest.mark.spec(PACKAGING)
+def test_every_quick_start_block_is_placed() -> None:
+    blocks = quickstart.quick_start_blocks(quickstart.README.read_text())
+
+    placed = {placement.path for placement in quickstart.placements(blocks)}
+
+    assert placed == FILES
+
+
+@pytest.mark.spec(PACKAGING)
+def test_a_block_with_no_file_to_place_it_in_fails() -> None:
+    readme = quickstart.README.read_text().replace(
+        "**Declare a topic once**",
+        "**A step:**\n\n```python\nfrom chat.models import Room\n```\n\n**Declare a topic once**",
+    )
+
+    with pytest.raises(quickstart.QuickStartError, match="no file"):
+        quickstart.placements(quickstart.quick_start_blocks(readme))
+
+
+@pytest.mark.spec(PACKAGING)
+def test_the_quick_start_ends_at_the_next_section() -> None:
+    readme = quickstart.README.read_text()
+    after = readme.replace("## How it works", "## How it works\n\n```python\nraise SystemExit\n```\n")
+
+    assert quickstart.quick_start_blocks(after) == quickstart.quick_start_blocks(readme)
+
+
+@pytest.mark.spec(PACKAGING)
+def test_unelided_names_the_list_it_extends() -> None:
+    assert quickstart.unelided('INSTALLED_APPS = [..., "x"]') == 'INSTALLED_APPS = [*INSTALLED_APPS, "x"]'
+    assert quickstart.unelided("urlpatterns = [\n    ...,\n    path()\n]") == (
+        "urlpatterns = [\n    *urlpatterns,\n    path()\n]"
+    )
+    assert quickstart.unelided("x = f(...)") == "x = f(...)"
+
+
+@pytest.mark.spec(PACKAGING)
+def test_the_install_line_names_the_project_and_an_extra() -> None:
+    pyproject = tomllib.loads((quickstart.ROOT / "pyproject.toml").read_text())
+
+    name, extras = quickstart.install_requirement(quickstart.quick_start_blocks(quickstart.README.read_text()))
+
+    assert name == pyproject["project"]["name"]
+    assert extras
+    assert set(extras) <= set(pyproject["project"]["optional-dependencies"])
+
+
+@pytest.mark.spec(PACKAGING)
+def test_an_install_line_for_another_project_fails() -> None:
+    readme = quickstart.README.read_text().replace('pip install "django-htmx-live-fragments[', 'pip install "other[')
+
+    with pytest.raises(quickstart.QuickStartError, match="pip install"):
+        quickstart.install_requirement(quickstart.quick_start_blocks(readme))
+
+
+def _wheel(path: Path, names: list[str]) -> Path:
+    with zipfile.ZipFile(path, "w") as wheel:
+        for name in names:
+            wheel.writestr(name, "x")
+    return path
+
+
+@pytest.mark.spec(PACKAGING)
+def test_a_wheel_with_the_js_asset_and_py_typed_passes(tmp_path: Path) -> None:
+    wheel = _wheel(tmp_path / "w.whl", [quickstart.CLIENT_JS, quickstart.PY_TYPED, "django_live_fragments/__init__.py"])
+
+    quickstart.check_wheel(wheel)
+
+
+@pytest.mark.spec(PACKAGING)
+@pytest.mark.parametrize("missing", [quickstart.CLIENT_JS, quickstart.PY_TYPED])
+def test_a_wheel_without_the_js_asset_or_py_typed_fails(tmp_path: Path, missing: str) -> None:
+    names = [name for name in (quickstart.CLIENT_JS, quickstart.PY_TYPED) if name != missing]
+    wheel = _wheel(tmp_path / "w.whl", names)
+
+    with pytest.raises(quickstart.QuickStartError, match=missing):
+        quickstart.check_wheel(wheel)
+
+
+@pytest.mark.spec(PACKAGING)
+def test_the_checked_paths_are_the_package_s_own() -> None:
+    source = quickstart.ROOT / "src"
+
+    assert (source / quickstart.CLIENT_JS).is_file()
+    assert (source / quickstart.PY_TYPED).is_file()
+
+
+WORKFLOWS = quickstart.ROOT / ".github" / "workflows"
+
+
+def _job(workflow: str, name: str) -> str:
+    """The text of a workflow's job, up to the next job."""
+    text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+    match = re.search(rf"^  {name}:\n(.*?)(?=^  \S|\Z)", text, re.MULTILINE | re.DOTALL)
+    assert match, f"{workflow} has no `{name}` job"
+    return match.group(1)
+
+
+README_BUS = re.compile(r'ports: \["6379:6379"\]')
+
+
+@pytest.mark.spec(PACKAGING)
+def test_ci_s_package_job_runs_the_checks_on_the_built_wheel() -> None:
+    job = _job("ci.yml", "package")
+
+    assert README_BUS.search(job)
+    assert re.search(r"run: uv build$", job, re.MULTILINE)
+    assert re.search(r"run: uv run .*tests/quickstart\.py wheel dist/\*\.whl$", job, re.MULTILINE)
+    assert re.search(r"run: uv run .*tests/quickstart\.py run dist/\*\.whl$", job, re.MULTILINE)
+    assert re.search(r"run: uv run .*python tests/licences\.py$", job, re.MULTILINE)
+
+
+@pytest.mark.spec(PACKAGING)
+def test_ci_s_browser_job_runs_the_readme_s_bus() -> None:
+    assert README_BUS.search(_job("ci.yml", "browser"))
+
+
+@pytest.mark.spec(PACKAGING)
+def test_the_release_candidate_runs_the_checks_on_the_wheel_from_testpypi() -> None:
+    publish = _job("release-candidate.yml", "publish")
+    install = _job("release-candidate.yml", "install")
+
+    assert "--publish-url https://test.pypi.org/legacy/" in publish
+    assert "--index-url https://test.pypi.org/simple/" in install
+    assert "sha256sum --check" in install
+    assert README_BUS.search(install)
+    assert re.search(r'run: uv run .*tests/quickstart\.py run "from-testpypi/\$WHEEL"$', install, re.MULTILINE)
+    assert re.search(r"run: uv run .*python tests/licences\.py$", install, re.MULTILINE)
+
+
+@pytest.mark.spec(PACKAGING)
+def test_heartbeats_past_the_deadline_end_the_wait_for_a_refresh() -> None:
+    heartbeats = iter([{"event": "heartbeat", "data": ""}] * 3)
+
+    assert not quickstart._refreshed(heartbeats, "chat.messages:1", time.monotonic() - 1)  # noqa: SLF001
+
+
+@pytest.mark.spec(PACKAGING)
+def test_a_refresh_of_the_ref_ends_the_wait() -> None:
+    frames = iter([{"event": "heartbeat", "data": ""}, {"event": "refresh", "data": '["chat.messages:1"]'}])
+
+    assert quickstart._refreshed(frames, "chat.messages:1", time.monotonic() + 60)  # noqa: SLF001
