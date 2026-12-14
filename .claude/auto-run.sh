@@ -93,6 +93,22 @@ last_write() {
   { find "$TRANSCRIPTS/$1.jsonl" "$TRANSCRIPTS/$1" -type f -exec stat -f %m {} + 2>/dev/null || true; } | sort -n | tail -1
 }
 
+# The ids of session $1's background tasks that have not reported back: a Bash command run
+# in the background or moved there at the tool's time limit, or a subagent. Each one wakes
+# the session with a `<task-id>` notification when it ends, unless the session stopped it
+# itself (TaskStop). A session whose turn ended while
+# one runs, a CI watch most often, is waiting, though `claude agents` may call it `done`.
+pending_tasks() {
+  local f="$TRANSCRIPTS/$1.jsonl"
+  [ -f "$f" ] || return 0
+  comm -23 \
+    <(grep -oE 'running in background with ID: [A-Za-z0-9]+|moved to the background \(ID: [A-Za-z0-9]+|agentId: [A-Za-z0-9]+' "$f" \
+        | sed -E 's/.* //' | sort -u) \
+    <(grep -oE '<task-id>[A-Za-z0-9]+</task-id>|Successfully stopped task: [A-Za-z0-9]+' "$f" \
+        | sed -E 's/<\/?task-id>//g; s/.* //' | sort -u) \
+    || true
+}
+
 # Seconds until the reset a usage-limit message names ("resets 5:40pm"), or LIMIT_WAIT.
 seconds_to_reset() {
   printf '%s' "$1" | python3 -c '
@@ -208,7 +224,7 @@ while :; do
   id=$(start_session "/impl-pr auto" "$label") || { notify "Could not start a session: see $LOG"; exit 1; }
   sid=$(agent "$id" sessionId)
   log "started $id ($label), session $sid"
-  started=$(date +%s); resumes=0; api_retries=0; held_told=""; stall_told=""; blocked_told=""
+  started=$(date +%s); resumes=0; api_retries=0; held_told=""; stall_told=""; blocked_told=""; pending_told=""
 
   while :; do
     sleep "$POLL"
@@ -280,6 +296,17 @@ while :; do
     # The session's turn ended without a final status: a usage limit, or it stopped.
     sleep 5; out=$(outcome)
     case "$out" in merged|phase-done|blocked|held|limited) continue ;; esac
+    # A turn that ended on a running background task isn't the session's end: the task's
+    # notification starts its next turn. A task that hangs is told as a stall above, and
+    # MAX_HOURS_PER_PR ends the wait. A session no longer listed can't be woken.
+    pending=""
+    [ "$state" != done ] || pending=$(pending_tasks "$sid" | tr '\n' ' ')
+    if [ -n "$pending" ]; then
+      [ -n "$pending_told" ] || log "turn ended while background task ${pending% } runs: waiting for it"
+      pending_told=1
+      continue
+    fi
+    pending_told=""
     text=$(plain_logs "$id")
     if names_limit "$text"; then
       limit_resume "$text" || { out="limit"; break; }
