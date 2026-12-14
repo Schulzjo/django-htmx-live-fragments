@@ -298,7 +298,10 @@ the commit message is the PR's title and description without its `Co-Authored-By
 branch has none either. Open it against
 `initial-implementation` with the description's title and the rest as its body (`gh pr
 create --base initial-implementation --title … --body-file …`), and wait until every check
-has a result (`gh pr checks --watch`). A failing check is fixed on the branch, section 5
+has a result. CI takes up to about 45 minutes, longer than one Bash call may run, so watch
+it in the foreground in parts under that limit, `timeout 540 gh pr checks <n> --watch
+--interval 30` again until it exits with every check's result, and don't end the turn
+meanwhile: an auto run reads a turn that ends with no status as the session's end. A failing check is fixed on the branch, section 5
 rerun, and pushed; if it still fails, say so in the report. Only a flake may be rerun
 instead (`gh run rerun <id> --failed`), once: a test that fails without the PR's change
 too (on `initial-implementation`, or before the change in its own history), named in the
