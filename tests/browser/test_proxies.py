@@ -10,6 +10,7 @@ context accepts the proxies' test certificates.
 from __future__ import annotations
 
 import os
+import shlex
 import ssl
 import time
 import urllib.request
@@ -19,7 +20,9 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 import pytest
+from uvicorn.main import main as uvicorn_cli
 
+from tests.browser import serve
 from tests.browser.probes import Probes
 from tests.browser.probes import audit
 from tests.browser.probes import open_page
@@ -29,6 +32,7 @@ from tests.browser.streams import query
 from tests.browser.streams import streams
 from tests.bus_fixtures import _missing
 from tests.sse import now_ms
+from tests.test_deployment import blocks
 from tests.workers import Worker
 
 if TYPE_CHECKING:
@@ -57,6 +61,7 @@ PROXY_ROW = "acceptance.md#capacity-and-endurance"
 DEPLOYMENT = "acceptance.md#compatibility"
 LIMITS = "stream.md#limits-on-the-connect-path"
 PER_IP = "security.md#a-limit-on-concurrent-streams"
+SHUTDOWN = "stream.md#stream-lifecycle"
 
 
 def _proxies() -> dict[str, str]:
@@ -257,3 +262,15 @@ def test_nginx_refuses_a_stream_past_the_per_ip_limit(proxied: Worker, context: 
         "refused": HTTPStatus.TOO_MANY_REQUESTS,
         "refreshed": HTTPStatus.OK,
     }
+
+
+@pytest.mark.spec(SHUTDOWN)
+def test_the_uvicorn_command_is_accepted_and_closes_streams_when_it_stops() -> None:
+    (block,) = [block for block in blocks("bash") if block.startswith("uvicorn ")]
+    command = shlex.split(block, comments=True)
+
+    context = uvicorn_cli.make_context("uvicorn", command[1:])
+
+    assert context.params["app"].endswith(":application")
+    # The workers behind the proxies stop within the same grace (serve.py).
+    assert context.params["timeout_graceful_shutdown"] == serve.GRACEFUL_SHUTDOWN_SECONDS

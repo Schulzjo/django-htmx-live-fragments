@@ -9,15 +9,12 @@ from __future__ import annotations
 
 import math
 import re
-import shlex
 from pathlib import Path
 
 import pytest
-from uvicorn.main import main as uvicorn_cli
 
 from django_live_fragments import conf
 from django_live_fragments import stream
-from tests.browser import serve
 from tests.conformance import FENCE
 from tests.conformance import HEADING
 from tests.conformance import LINK_TARGET
@@ -32,7 +29,6 @@ PROXIES = ROOT / "tests" / "proxies"
 MUST_PROVIDE = "backends.md#what-the-bus-and-the-database-must-provide"
 PER_IP = "security.md#a-limit-on-concurrent-streams"
 DEPLOYMENT = "acceptance.md#compatibility"
-SHUTDOWN = "stream.md#stream-lifecycle"
 STREAM_MAX_AGE = "settings.md#settings"
 
 # The limit the docs give, which tests/browser/test_proxies.py also opens streams up to.
@@ -63,7 +59,7 @@ def _headings() -> list[str]:
     return [match["title"] for _, line in prose_lines(_text()) if (match := HEADING.fullmatch(line))]
 
 
-def _blocks(info: str) -> list[str]:
+def blocks(info: str) -> list[str]:
     """The content of each fenced block of the page whose info string is `info`."""
     found: list[str] = []
     lines: list[str] | None = None
@@ -111,19 +107,7 @@ def _subsection(heading: str) -> str:
 @pytest.mark.spec(DEPLOYMENT)
 @pytest.mark.parametrize(("info", "file"), [("nginx", "nginx.conf"), ("caddyfile", "Caddyfile")])
 def test_the_proxy_configuration_is_the_one_ci_runs(info: str, file: str) -> None:
-    assert _blocks(info) == [(PROXIES / file).read_text(encoding="utf-8")]
-
-
-@pytest.mark.spec(SHUTDOWN)
-def test_the_uvicorn_command_is_accepted_and_closes_streams_when_it_stops() -> None:
-    (block,) = [block for block in _blocks("bash") if block.startswith("uvicorn ")]
-    command = shlex.split(block, comments=True)
-
-    context = uvicorn_cli.make_context("uvicorn", command[1:])
-
-    assert context.params["app"].endswith(":application")
-    # The tests' workers stop within the same grace (tests/browser/serve.py).
-    assert context.params["timeout_graceful_shutdown"] == serve.GRACEFUL_SHUTDOWN_SECONDS
+    assert blocks(info) == [(PROXIES / file).read_text(encoding="utf-8")]
 
 
 @pytest.mark.spec(PER_IP)
