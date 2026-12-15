@@ -71,8 +71,10 @@ jobs:
     # Installing a browser with its system packages can take five minutes, Firefox runs the
     # tier in about seventeen, the bus's fault rows add about seven, a minute of it a 60 s
     # stall per server (tests/browser/test_fault_bus.py), and the database's about thirteen,
-    # 2 minutes of outage per row and server (tests/browser/test_fault_database.py).
-    timeout-minutes: 55
+    # 2 minutes of outage per row and server (tests/browser/test_fault_database.py). That is
+    # about 40 minutes of work; the rest is for the Ubuntu mirror, which once took 25 minutes
+    # to serve the browser's packages.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
