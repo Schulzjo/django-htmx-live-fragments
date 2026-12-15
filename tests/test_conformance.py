@@ -192,6 +192,30 @@ def test_every_exempt_section_exists() -> None:
     assert set(EXEMPT) <= sections()
 
 
+def test_every_exemption_states_its_reason() -> None:
+    assert EXEMPT, "nothing is exempt: the spec's file titles have no rule a test can prove"
+    assert [section for section, reason in EXEMPT.items() if len(reason.split()) < 3] == []  # noqa: PLR2004
+
+
+def _lint_job() -> str:
+    text = (SPEC.parent.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    match = re.search(r"^  lint:\n(.*?)(?=^  \S|\Z)", text, re.MULTILINE | re.DOTALL)
+    assert match, "ci.yml has no `lint` job"
+    return match.group(1)
+
+
+def test_ci_runs_the_strict_check_where_every_tier_is_collected() -> None:
+    job = _lint_job()
+
+    # Every default group, the browser group with Playwright among them: without it the
+    # browser tests aren't collected, and a section only they prove reads as untested.
+    assert re.search(r"^\s+- run: uv sync --locked$", job, re.MULTILINE)
+    # No path and no -k: the check counts every test the run collects.
+    assert re.search(r"^\s+- run: uv run --frozen pytest --spec-strict --spec-report$", job, re.MULTILINE)
+    assert "if:" not in job
+    assert "continue-on-error" not in job
+
+
 def _run_required(pytester: pytest.Pytester, required: str, spec: str) -> pytest.RunResult:
     pytester.makepyfile(
         f"""
@@ -321,6 +345,16 @@ def test_strict_stops_the_run_while_a_section_or_a_required_test_has_no_test(pyt
     result.stderr.fnmatch_lines(["  required test 'idle subscription': not written"])
     result.stderr.no_fnmatch_line("*index.md#the-loop*")
     result.stderr.no_fnmatch_line("*'two users'*")
+
+
+def test_strict_stops_the_run_with_the_report_as_ci_runs_it(pytester: pytest.Pytester) -> None:
+    _suite(pytester)
+
+    result = pytester.runpytest(*PLUGIN, "--spec-strict", "--spec-report")
+
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*spec conformance (--spec-strict):", "  index.md#conformance: no marked test"])
+    result.stderr.fnmatch_lines(["  required test 'idle subscription': not written"])
 
 
 def test_strict_skips_an_exempt_section(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:

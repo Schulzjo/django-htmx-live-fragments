@@ -33,6 +33,7 @@ uv run ruff format .                     # format (also formats Python blocks in
 uv run mypy                              # type-check src/ and tests/, strict
 uv run pre-commit run --all-files        # every hook, as CI runs them
 uv run pytest --spec-report              # each spec section and required test, and the tests proving it
+uv run pytest --spec-strict --spec-report   # fail while a section or a required test has no test, as CI does
 uv run mutmut run && uv run mutmut results   # mutants of the modules in [tool.mutmut]; by hand, no gate
 .claude/auto-run.sh --max-prs 4          # /impl-pr auto, PR after PR, from the main checkout (--help)
 ```
@@ -87,10 +88,11 @@ new, later-dated file that supersedes the old one.
    the spec to decisions, never back; `tests/test_decisions.py` checks every accepted
    decision is linked). A refactor that
    keeps behaviour doesn't touch the spec. Every test that proves a spec rule names the
-   section it proves (see Conventions); until 0.1.0, sections may still lack a test, but a
-   marker must never name a section that doesn't exist: `tests/conformance.py` stops the
-   run when one does. Code that implements a spec section comes after its tests: the
-   marked tests are written first and seen to fail.
+   section it proves (see Conventions). Every section has one unless `EXEMPT` in
+   `tests/conformance.py` names it with its reason: CI's `--spec-strict` step fails
+   otherwise. A marker never names a section that doesn't exist: `tests/conformance.py`
+   stops every run when one does. Code that implements a spec section comes after its
+   tests: the marked tests are written first and seen to fail.
 2. **The plan is reviewed, not kept.** Write the implementation plan to `.plans/<slug>.md`
    (gitignored) and stop for the maintainer's review before writing code. For a PR of a
    phase plan the maintainer already approved, `/impl-pr` stops only where the plan needs

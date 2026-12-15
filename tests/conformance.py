@@ -10,7 +10,7 @@ Loaded as a pytest plugin by `tests/conftest.py`. See docs/spec/index.md#conform
                                                 proves it; runs no test
     uv run pytest --spec-report-json=PATH       the same as JSON
     uv run pytest --spec-strict                 stop the run while a section or a required
-                                                test has no test (CI, from 0.1.0)
+                                                test has no test (CI's lint job)
 
 The report and the strict check count every collected test, whatever `-m` selects, in four
 tiers: server, bus, browser and capacity. The browser tests are collected only where
@@ -39,8 +39,46 @@ REQUIRED_TESTS = "Required tests"
 HEADER_ROWS = 2  # a table's header and its delimiter row
 
 # Sections with nothing a test can prove, each with the reason. --spec-strict skips them,
-# and the report lists them.
-EXEMPT: Mapping[str, str] = {}
+# and the report lists them. A section is exempt only if it promises nothing a user could
+# observe the package doing; where required tests cover its consequences, the reason names them.
+EXEMPT: Mapping[str, str] = {
+    "acceptance.md#acceptance-criteria": (
+        "the definition of production-ready for a release; its evidence is docs/readiness.md, not package behaviour"
+    ),
+    "acceptance.md#conformance": (
+        "a property of the test suite, proved by CI's --spec-strict step; the check itself is tested under "
+        "index.md#conformance"
+    ),
+    "acceptance.md#security": (
+        "a release criterion; its consequences are proved by the attack table's tests under "
+        "security.md#attacks-and-expected-results, among them the required tests `keyed IDOR`, `key type` and "
+        "`over limit`, and the threat model's review is recorded in docs/threat-model.md"
+    ),
+    "acceptance.md#field-trial": (
+        "evidence from production deployments after the release, not behaviour a test can show"
+    ),
+    "acceptance.md#required-tests": (
+        "the table of required tests; each row's consequences are proved by its own required test, which "
+        "--spec-strict checks"
+    ),
+    "backends.md#backends": "the file's title, with no rule of its own",
+    "client.md#rules": "says how rules are named and cited; each rule lives in a subsection",
+    "fragments.md#fragments-rendering-and-the-refresh-view": "the file's title, with no rule of its own",
+    "index.md#specification": "the spec's introduction and table of files",
+    "index.md#rules-the-package-cannot-check": (
+        "obligations of the app; their consequences are proved by the required tests `keyed IDOR`, `key type` and "
+        "`unpublished write`"
+    ),
+    "publishing.md#publishing": "the file's title, with no rule of its own",
+    "recipes.md#recipes": (
+        "the file's title; the recipes' consequences are proved by the required tests `live lists`, `widgets` and "
+        "`inheritance, wrapper to content`"
+    ),
+    "recipes.md#append-only-feeds": "advice, no behaviour of its own; pattern A is proved by `live lists`",
+    "security.md#security": "the file's title, with no rule of its own",
+    "settings.md#settings-checks-and-exceptions": "the file's title, with no rule of its own",
+    "wire-format.md#wire-format": "the file's title, with no rule of its own",
+}
 
 TIERS = ("server", "bus", "browser", "capacity")
 
