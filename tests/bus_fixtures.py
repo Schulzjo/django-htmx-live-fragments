@@ -256,6 +256,10 @@ def browser_proxy(toxiproxy: toxiproxy_api.Toxiproxy) -> Iterator[Callable[[str]
 
 
 RESTART_SECONDS = 30
+# `docker restart` alone: a loaded CI runner took 30 s to report a container that had exited
+# in 0.2 s, and killing the client there fails a restart the daemon goes on to finish. What
+# the tests bound is how soon the bus answers again, after it returns (RESTART_SECONDS).
+DOCKER_RESTART_SECONDS = 120
 
 
 def _container_publishing(port: int) -> str:
@@ -293,7 +297,7 @@ def restart_bus(bus_url: str) -> Callable[[], None]:
                 ["docker", "restart", container],  # noqa: S607
                 capture_output=True,
                 check=True,
-                timeout=RESTART_SECONDS,
+                timeout=DOCKER_RESTART_SECONDS,
             )
             deadline = time.monotonic() + RESTART_SECONDS
             while True:
