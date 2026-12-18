@@ -35,7 +35,7 @@ uv run pre-commit run --all-files        # every hook, as CI runs them
 uv run pytest --spec-report              # each spec section and required test, and the tests proving it
 uv run pytest --spec-strict --spec-report   # fail while a section or a required test has no test, as CI does
 uv run mutmut run && uv run mutmut results   # mutants of the modules in [tool.mutmut]; by hand, no gate
-.claude/auto-run.sh --max-prs 4          # /impl-pr auto, PR after PR, from the main checkout (--help)
+.claude/auto-run.sh --max-prs 4          # /impl-pr auto, PR after PR, within one package, from the main checkout (--help)
 ```
 
 Before handing work back, run, in order: `ruff check --fix`, `ruff check`, `ruff format`,
@@ -72,8 +72,17 @@ docs/decisions/              why, one file per decision: <date>-<slug>.md
 **Until 0.1.0, all work happens on `initial-implementation`**, the repository's default
 branch: PRs target it, and `main` stays at the scaffold until the first release candidate
 fast-forwards it. The spec on that branch is the complete design of 0.1.0, already written;
-a PR edits it only where implementing taught something. Each phase of the initial
-implementation is one issue, landed as several PRs small enough to review in one sitting.
+a PR edits it only where implementing taught something, or where a work package (below)
+words the change.
+
+**The base branch** is `initial-implementation` until the first release candidate, then
+`main`. The skills and the reviewer say *the base branch* and mean this paragraph.
+
+**Work comes in packages.** A work package is one issue, landed as several PRs small enough
+to review in one sitting, planned in `.plans/pkg-<slug>.md` (the phases of the initial
+implementation, `.plans/phase-<n>-<slug>.md`, are packages too). A package comes from the
+spec or from a source outside it, such as a security review or a bug report; one from a
+source lists every item of it with what happens to it: a PR, or accepted with the reason.
 
 **The decisions dated 2026-11-07 are the seed:** the design of 0.1.0, recorded together,
 so their order means nothing and none supersedes another. Until 0.1.0 is tagged they are
@@ -95,8 +104,9 @@ new, later-dated file that supersedes the old one.
    tests: the marked tests are written first and seen to fail.
 2. **The plan is reviewed, not kept.** Write the implementation plan to `.plans/<slug>.md`
    (gitignored) and stop for the maintainer's review before writing code. For a PR of a
-   phase plan the maintainer already approved, `/impl-pr` stops only where the plan needs
-   a decision, and the plan is otherwise reviewed together with the diff. It is never
+   package the maintainer already approved, `/impl-pr` stops only where the plan needs
+   a decision, and the plan is otherwise reviewed together with the diff. A plan with a
+   `## Decided` section is one the maintainer approved. It is never
    committed or posted: when the work is done, whatever it taught — a trade-off, a rejected
    approach, a trap — goes into the PR description's *Notes*, or into a decision file if it
    is about the design.
@@ -120,23 +130,24 @@ new, later-dated file that supersedes the old one.
    commit, push and open its PR; merging stays with the maintainer. The one exception is
    `/impl-pr auto`, started by `.claude/auto-run.sh`: it merges its own PR into
    `initial-implementation` when the skill's merge gate holds. Only the maintainer merges
-   into `main`.
+   into `main`, also once `main` is the base branch.
 7. **Never post review findings or other generated text as PR comments.** Reviews run
    locally and their findings are fixed on the branch. A finding deliberately left unfixed,
    and a browser check done by hand, are recorded in the PR description's *Notes*.
 
-**The initial implementation** is planned by `/impl-plan`, one plan per phase in `.plans/`.
-Each PR of a phase is built by `/impl-pr <branch>` in a new session, which follows the
-steps above: it stops after the plan only when the plan has a spec edit the phase plan
-doesn't name, a public name the spec doesn't list, a proposed split, a change to what
+**A package** is planned by `/impl-plan`: from the spec report, one file per phase, as
+for the initial implementation, or from a source, one file for that source.
+Each PR of a package is built by `/impl-pr <branch>` in a new session, which follows the
+steps above: it stops after the plan only when the plan has a spec edit the package or an
+approved plan doesn't word, a public name the spec doesn't list, a proposed split, a change to what
 merged code does, a change to a non-negotiable or an import it doesn't allow, or a test of
 a non-negotiable that allows more than the non-negotiable names, and otherwise ends with the PR
-open and its CI run, for the maintainer to merge. It also keeps the phase's issue
-current: it posts the issue when the phase's first PR starts, and ticks the PRs merged
+open and its CI run, for the maintainer to merge. It also keeps the package's issue
+current: it posts the issue when the package's first PR starts, and ticks the PRs merged
 since. `.claude/auto-run.sh` runs `/impl-pr auto` PR after PR, each in a background session
 with Remote Control on: it decides what doesn't need the maintainer (listed in
 `.plans/auto/decisions.md`), asks only for a non-negotiable, a public name or a split,
-merges each PR whose gate holds, and stops at the phase's end with a digest for the
+merges each PR whose gate holds, and stops at the package's end with a digest for the
 maintainer's review. A phase-0 spike is run by `/spike <branch>` in a new session, in a worktree of its
 own, and ends with a note for the maintainer's review. Every skill ends with what the
 maintainer does next, by [`.claude/next-steps.md`](.claude/next-steps.md); `/next` says
@@ -197,7 +208,7 @@ don't catch.
 - **Public text names nothing that exists only on the maintainer's machine**: no path
   into `.plans/` or `.reviews/`, no reviewer memory, no ledger or assumption ID (`F-078`,
   `A-108`). Issues, PR descriptions and every tracked file but AGENTS.md and `.claude/`
-  (which describe the local workflow) say what the evidence showed instead. A phase file
+  (which describe the local workflow) say what the evidence showed instead. A package file
   keeps its local references in `Seeds:` and `Local:` bullets, which
   `python3 .claude/public_text.py issue-body` drops when it posts the issue;
   `python3 .claude/public_text.py check` checks any other text. A pre-commit hook checks

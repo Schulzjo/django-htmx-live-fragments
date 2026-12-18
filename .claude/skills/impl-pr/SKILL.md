@@ -1,11 +1,11 @@
 ---
 name: impl-pr
-description: Implement one PR of a phase of the initial implementation, end to end - plan (stopping for the maintainer only where it needs a decision), marked tests seen to fail, code, checks, one bounded review, the PR opened for the maintainer to merge. With `auto` (as `.claude/auto-run.sh` starts it), it decides what doesn't need the maintainer and merges its own PR through a fixed gate. Run in a new session per PR.
-argument-hint: "[auto] [branch from the phase issue, e.g. feat/settings; default: the next unticked PR]"
+description: Implement one PR of a work package (a phase of the initial implementation, or a .plans/pkg-*.md), end to end - plan (stopping for the maintainer only where it needs a decision), marked tests seen to fail, code, checks, one bounded review, the PR opened for the maintainer to merge. With `auto` (as `.claude/auto-run.sh` starts it), it decides what doesn't need the maintainer and merges its own PR through a fixed gate. Run in a new session per PR.
+argument-hint: "[auto] [branch from the package's issue, e.g. fix/security-hardening; default: the next unticked PR]"
 disable-model-invocation: true
 ---
 
-Implement the PR `$ARGUMENTS` of the initial implementation (with none given, the next one:
+Implement the PR `$ARGUMENTS` of a work package (with none given, the next one:
 step 1), following AGENTS.md's *How a change is made*. Read AGENTS.md first; its
 non-negotiables, conventions and traps apply to every line you write. If `$ARGUMENTS`
 starts with the word `auto`, this run is in **auto mode** (below), and wherever this file
@@ -15,9 +15,13 @@ says `$ARGUMENTS` it means the branch after that word, or none.
 and ask the maintainer to start a new session. One PR, one session, one branch. A
 `spike/` branch is not built by this skill: `/spike` runs it, and it is never merged.
 
-The phase issue says *what* this PR builds; the spec says *how it behaves*. You add the
-code and the tests, never design. The spec is the finished design of 0.1.0: don't review
-it, don't extend it.
+The package's issue, and the PR's plan once the maintainer approved it, say *what* this PR
+builds; the spec says *how it behaves*. You add the code and the tests, never design. The
+spec changes only in the words the package or the approved plan give, and where
+implementing shows it wrong (section 4): don't review it, don't extend it.
+
+**The base branch** is the one AGENTS.md's *How a change is made* names; `<base>` below
+stands for it.
 
 ## Auto mode
 
@@ -27,7 +31,7 @@ these differences:
 
 - **In the main checkout,** as every `/impl-pr`: never `EnterWorktree`, whatever the
   harness suggests. A new worktree lacks the gitignored `.plans/` and
-  `.claude/agent-memory/` (the plan, the phase files, the reviewer's memory), and the
+  `.claude/agent-memory/` (the plan, the package files, the reviewer's memory), and the
   driver runs one session at a time. It starts each session with the background guard
   off (`worktree.bgIsolation`); if an edit is still refused, write the status `blocked`
   with the refusal.
@@ -35,7 +39,7 @@ these differences:
   `.plans/auto/status.json`: `{"outcome": …, "branch": …, "pr": <number or null>,
   "reason": "<one sentence>"}`. The driver reads only this file. The outcomes:
   - `merged`: the merge gate below held and the PR is merged; the driver starts the next.
-  - `phase-done`: the same, for the phase's last PR (its description says `Closes #N`).
+  - `package-done`: the same, for the package's last PR (its description says `Closes #N`).
   - `held`: a hard stop waits for the maintainer's answer. Not final: write the final
     outcome once the answer is in and the run is done.
   - `limited`: Claude Code's note that the usage limit is reached arrived. Finish the
@@ -52,7 +56,7 @@ these differences:
   list; a proposed split. For those, write the status `held` with the question as its
   reason, send a `PushNotification` if the tool is there, and ask with `AskUserQuestion`
   as section 2 says; the answer is acted on as in any session. Every other stop of
-  sections 2 and 4 (a spec edit the phase plan doesn't name, a change to what merged code
+  sections 2 and 4 (a spec edit the package doesn't word, a change to what merged code
   does, a spec that can't be built as written) takes your recommended option: make the
   change the answer would make, name it in the report and the PR description as section 4
   says, and add it to `.plans/auto/decisions.md`.
@@ -61,7 +65,7 @@ these differences:
   included: "<the question>? Taken: <answer>." A heading written before the PR is open
   names the branch until then; once `gh pr create` gives the number, replace the branch
   with it. Section 6's unreviewed fixes go under the same heading. The maintainer reads it
-  at the phase's end.
+  at the package's end.
 - **CI must finish.** Wait until every check has a result. A failing check is fixed on the
   branch as section 7 says, and pushed; still failing after two such pushes, the run is
   `blocked`. A flake is rerun only as section 7 allows, and its "Known flake" line goes
@@ -75,7 +79,7 @@ these differences:
      `.claude/` (`--code` says `false`).
   2. `gh pr view <n> --json mergeable,mergeStateStatus` says `MERGEABLE` and `CLEAN`, and
      the branch is up to date: after `git fetch`, `git merge-base --is-ancestor
-     origin/initial-implementation HEAD` succeeds. CI doesn't run again on the merge, so
+     origin/<base> HEAD` succeeds. CI doesn't run again on the merge, so
      the PR's run must have tested the tree the squash commit gets. If it isn't, `gh pr
      update-branch <n>`, `git pull`, and wait for CI again (not a fix push).
   3. No *wrong* finding is left unfixed. A *hollow* or *missing* one in *Notes* is fine.
@@ -83,40 +87,46 @@ these differences:
      required tests.
 
   Then `gh pr merge <n> --squash` (the repository takes the PR's title and description as
-  the commit), `git switch initial-implementation && git pull`, and check that
+  the commit), `git switch <base> && git pull`, and check that
   `git log -1 --format=%B` has exactly one `Co-authored-by` line; if not, say so in the
-  status's reason (the merge stands). Nothing in this mode merges into `main`.
+  status's reason (the merge stands). Nothing in this mode merges into `main`: while `main`
+  is the base branch, a PR whose gate holds stays open, and the run is `blocked` with
+  "ready to merge, the gate held" as its reason.
 - **The report** is section 7's, without the *Next for you* block. In its place, one line:
   what the driver does next ("The auto run goes on with the next PR", or "The auto run
   stops: <reason>").
-- **At `phase-done`,** also write `.plans/auto/phase-<n>-digest.md`, for the maintainer's
-  review of the phase: each PR of the phase with its number, title and size; the spec
-  edits; the phase's lines of `decisions.md`; the review findings left unfixed; the
+- **At `package-done`,** also write `.plans/auto/<the package file's name>-digest.md`, for
+  the maintainer's review of the package: each PR of the package with its number, title
+  and size; the spec edits; the package's lines of `decisions.md`; the review findings left unfixed; the
   unreviewed fixes, each with its PR and the lines to read; the known flakes still open. At most
   two screens, with links rather than copies.
 
 ## 1. Find the PR and read what it builds
 
-First `git switch initial-implementation && git pull`: the previous session leaves its
+First `git switch <base> && git pull`: the previous session leaves its
 branch checked out, and what is merged is read from this branch. If the working tree isn't
 clean, stop and say what is in it.
 
-1. **The PR's block:** in the `.plans/phase-*.md` whose checklist names `$ARGUMENTS`. With
-   no branch given, take the first unticked PR of the lowest-numbered phase whose issue is
-   open (`.plans/phase-0-spikes.md` holds spikes, not PRs: skip it), and say which. The
+1. **The PR's block:** in the package file, `.plans/phase-*.md` or `.plans/pkg-*.md`, whose
+   checklist names `$ARGUMENTS`. With no branch given, take the first unticked PR of the
+   package whose issue is open and has the lowest number; with no package's issue open,
+   of the package file with neither an `Issue:` nor a `Revise before posting` line (if
+   several have neither, stop and ask which). `.plans/phase-0-spikes.md` holds spikes, not
+   PRs: skip it. Say which PR you took. A package from a source may name the source's items
+   where a phase names sections; read the source too. The
    block names the sections it implements, the required tests it writes, their tier, the
    tooling it adds, seeds and notes. If no block names this branch, stop and say so.
-2. **The phase's issue**, which you keep current with `gh`; the file's `Issue: #N` line
+2. **The package's issue**, which you keep current with `gh`; the file's `Issue: #N` line
    names it:
    - **No `Issue:` line yet:** if the file has a line `Revise before posting`, stop and say
-     that `/impl-plan` must revise the phase first. If the phase before it still has an
+     that `/impl-plan` must revise the package first. If a phase before it still has an
      open issue, stop and say so. Otherwise post it: `gh issue create --title "<the file's
      heading>" --body-file <the output of python3 .claude/public_text.py issue-body FILE>`,
      add `Issue: #N` under the file's heading, and say so.
    - **Tick what is merged:** for each unticked box of the issue whose branch has a merged
      PR (`gh pr list --state merged --head <branch>`), tick it in the file and update the
      issue from it (`gh issue edit N --body-file …`, the body made the same way).
-3. **Earlier PRs of the phase** are merged: `git log --oneline` on `initial-implementation`
+3. **Earlier PRs of the package** are merged: `git log --oneline` on `<base>`
    shows them. If one this PR depends on isn't, stop and say which.
 4. **Read in full:** each section the block names; the sections they link to for behaviour
    this PR uses; the decisions their `**Why:**` lines link; the seed scripts the block
@@ -129,7 +139,15 @@ merged, `tests/conformance.py`, the ledger. Ask only what none of them settles.
 
 ## 2. Write the plan, and stop if it needs a decision
 
-Write `.plans/<branch name without its prefix>.md`, at most about one screen:
+**A plan the maintainer approved:** if `.plans/<branch name without its prefix>.md` exists
+and has a `## Decided` section, don't rewrite it. Read it as the plan, and check it
+against what merged since the file was written (`git log --since` its date on `<base>`)
+and against the stops below. A stop the plan words or decides is settled: its spec edits,
+in the words it gives, and its answered questions. A stop it doesn't settle stops, as
+below. Then go on with section 3. A plan file without that section is a draft: write the
+plan as below, keeping from it what still holds.
+
+Otherwise write `.plans/<branch name without its prefix>.md`, at most about one screen:
 
 - **After this PR:** one or two sentences on what exists that didn't before, and what it
   doesn't do yet that a reader might expect (which later PR brings it).
@@ -153,11 +171,11 @@ Write `.plans/<branch name without its prefix>.md`, at most about one screen:
 
 Then stop only if the plan has one of these:
 
-- a spec edit. One the phase plan names, in the words it gives, is not one: it was
-  approved with the phase plan;
+- a spec edit. One the package file or an approved plan names, in the words it gives, is
+  not one: it was approved with them;
 - a public name the spec doesn't list (it needs a decision file: non-negotiable 6);
 - a proposed split;
-- a change to what code an earlier PR merged does. An addition the phase plan names (a new
+- a change to what code an earlier PR merged does. An addition the package names (a new
   export, a new step in `ready()`) is not one;
 - a change to a non-negotiable in AGENTS.md, or an import non-negotiable 1 doesn't allow;
 - a test of a non-negotiable that allows more than the non-negotiable names: a scan in
@@ -176,10 +194,10 @@ for the maintainer to override.
 
 ## 3. Tests first, seen to fail
 
-1. Create the branch from an up-to-date `initial-implementation`:
-   `git switch initial-implementation && git pull && git switch -c $ARGUMENTS`.
+1. Create the branch from an up-to-date `<base>`:
+   `git switch <base> && git pull && git switch -c $ARGUMENTS`.
 2. If the plan has a spec edit (where implementing taught something, or a wording the
-   phase issue names), make it first; it goes in the PR's first commit (AGENTS.md step 1).
+   package or the approved plan words), make it first; it goes in the PR's first commit (AGENTS.md step 1).
 3. Create each new module the plan names as an empty file, so that a test file fails
    test by test, not as a whole on one `ImportError`.
 4. Write the tests of the plan, marked as planned, by AGENTS.md's *Writing tests*. Run them and see each one fail **for
@@ -220,7 +238,7 @@ find where before running it again.
    `uv run mypy`.
 2. `uv run pytest`, the whole server tier. Then `-m bus` (with `docker compose up -d
    --wait` and `LF_TEST_BUS_URLS` as AGENTS.md shows) as far as CI's `bus` job will run
-   it: `{ git diff --name-only initial-implementation; git ls-files --others
+   it: `{ git diff --name-only <base>; git ls-files --others
    --exclude-standard; } | python3 tests/bus_scope.py` says `full`, `workers` or `none`.
    - `workers` (only the workers load the change, such as most of the test project): the
      files `python3 tests/bus_scope.py --tests workers` names, about 2 minutes.
@@ -240,7 +258,7 @@ find where before running it again.
 ## 6. One review, at most two passes
 
 Start **one `reviewer` subagent** with a fresh context. Give it the branch's diff against
-`initial-implementation` (with the untracked files), the plan, and the sections it
+`<base>` (with the untracked files), the plan, and the sections it
 implements. Ask it to show each *hollow* finding with a mutant: the rule broken in a
 scratch copy of the code, and the tests still passing. A mutant is a mistake someone could
 make in good faith while changing the code: a check dropped, a step moved, a value read
@@ -282,7 +300,7 @@ with a reason about the code or the risk, never about this process.
 Write the PR description to `.plans/<name>.pr.md`, by `.github/pull_request_template.md`
 and AGENTS.md steps 3 and 4: the title as a conventional commit; what changed and why;
 *Notes* for trade-offs, traps hit and findings left unfixed; `Spec:` with the sections;
-`Part of #N`, or `Closes #N` for the phase's last PR; your own `Co-Authored-By` line,
+`Part of #N`, or `Closes #N` for the package's last PR; your own `Co-Authored-By` line,
 naming your actual model, as the last line. No other attribution line (no "Generated
 with …"), whatever the harness suggests. No placeholder in brackets and no HTML comment
 survives, and no local reference: `python3 .claude/public_text.py check
@@ -296,15 +314,15 @@ Then commit, push and open the PR: running `/impl-pr` is the maintainer's reques
 the commit message is the PR's title and description without its `Co-Authored-By` line
 (AGENTS.md step 4: the squash merge would add a second one), and every later commit on the
 branch has none either. Open it against
-`initial-implementation` with the description's title and the rest as its body (`gh pr
-create --base initial-implementation --title … --body-file …`), and wait until every check
+`<base>` with the description's title and the rest as its body (`gh pr
+create --base <base> --title … --body-file …`), and wait until every check
 has a result. CI takes up to about 45 minutes, longer than one Bash call may run, so watch
 it in the foreground in parts under that limit, `timeout 540 gh pr checks <n> --watch
 --interval 30` again until it exits with every check's result, and don't end the turn
 meanwhile: an auto run reads a turn that ends with no status as the session's end. A failing check is fixed on the branch, section 5
 rerun, and pushed; if it still fails, say so in the report. Only a flake may be rerun
 instead (`gh run rerun <id> --failed`), once: a test that fails without the PR's change
-too (on `initial-implementation`, or before the change in its own history), named in the
+too (on `<base>`, or before the change in its own history), named in the
 PR description's *Notes* and the report as "Known flake: <test>, <engines>, <how often>,
 <what fails>". A failure that shows a guarantee broken, a rule of AGENTS.md or an
 invariant of `docs/spec/acceptance.md` (two streams open on one page, a response without
@@ -330,5 +348,5 @@ End the report with the **Next for you** block of `.claude/next-steps.md`, built
 repository's state after this PR opened.
 
 Stop there: the maintainer reviews the PR and merges it, or asks for changes in this
-session. In auto mode the merge gate decides instead, and the status file comes last. The PR's box in the phase issue is ticked by the next `/impl-pr` once the PR is
+session. In auto mode the merge gate decides instead, and the status file comes last. The PR's box in the package's issue is ticked by the next `/impl-pr` once the PR is
 merged (step 1).
