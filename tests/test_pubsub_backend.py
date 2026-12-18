@@ -148,8 +148,32 @@ def test_unix_urls_are_passed_on(library: str) -> None:
 def test_any_other_scheme_is_refused(library: str, url: str) -> None:
     cls = ValkeyPubSubBackend if library == "valkey" else RedisPubSubBackend
 
-    with pytest.raises(ImproperlyConfigured, match=r"^LIVE_FRAGMENTS\['BACKEND_URL'\]"):
+    with pytest.raises(ImproperlyConfigured, match=r"^LIVE_FRAGMENTS\['BACKEND_URL'\]") as raised:
         _built(cls, url)
+
+    if url:
+        assert url not in str(raised.value)
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+@pytest.mark.parametrize(
+    ("url", "named"),
+    [
+        # A colon left out: no scheme at all, and the password still in the URL.
+        ("rediss//:S3cret@bus:6380/0", "no scheme"),
+        ("http://:S3cret@bus/0", "not http://"),
+        # A `://` later in the URL marks no scheme.
+        ("rediss//:S3cret@bus:6380/0?next=a://b", "no scheme"),
+    ],
+)
+def test_a_refused_url_names_its_scheme_and_not_its_password(library: str, url: str, named: str) -> None:
+    cls = ValkeyPubSubBackend if library == "valkey" else RedisPubSubBackend
+
+    with pytest.raises(ImproperlyConfigured, match=r"^LIVE_FRAGMENTS\['BACKEND_URL'\]") as raised:
+        _built(cls, url)
+
+    assert "S3cret" not in str(raised.value)
+    assert named in str(raised.value)
 
 
 # --- The deadline and the resend, against a server that misbehaves on purpose ---

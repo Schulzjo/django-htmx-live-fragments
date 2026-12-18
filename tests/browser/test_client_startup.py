@@ -179,6 +179,56 @@ def test_without_htmx_the_client_logs_and_does_nothing(probes: Probes, live_url:
     assert probes.page.evaluate("lf.streams") == []
 
 
+CLOBBERING = [
+    # The element points the client at another origin's stream.
+    '<img name="currentScript" data-lf-stream-url="http://127.0.0.1:9/s" data-lf-heartbeat="25">',
+    # The element names no stream: a client that reads it asks for `undefined`.
+    '<img name="currentScript">',
+    # Two elements of one name: `document.currentScript` is then a collection.
+    '<form name="currentScript"></form><form name="currentScript"></form>',
+]
+
+
+@pytest.mark.spec(SUBSCRIBING)
+@pytest.mark.spec("security.md#attacks-and-expected-results")
+@pytest.mark.parametrize("payload", CLOBBERING, ids=["redirect", "no-url", "collection"])
+def test_an_element_named_currentscript_makes_the_client_log_and_do_nothing(
+    probes: Probes, live_url: str, errors: list[str], payload: str
+) -> None:
+    key = probes.new()
+    path = probes.path(f=[key], client="head")
+
+    def with_payload(route: Route) -> None:
+        # Where stored user content would put it: in the body, before the client runs.
+        response = route.fetch()
+        route.fulfill(response=response, body=response.text().replace("</body>", f"{payload}</body>"))
+
+    probes.page.route(live_url + path, with_payload)
+    requested: list[str] = []
+    probes.page.on("request", lambda request: requested.append(request.url))
+
+    probes.open(path)
+    probes.page.wait_for_load_state("load")
+    probes.page.wait_for_timeout(QUIET_MS)
+    # The app's own `lf:refresh` reaches htmx once: a client that listens re-dispatches it.
+    dispatched = probes.page.evaluate(
+        """() => {
+          let seen = 0;
+          window.addEventListener("lf:refresh", () => { seen += 1; }, true);
+          htmx.trigger(document.querySelector("[data-lf-fragment]"), "lf:refresh");
+          return seen;
+        }"""
+    )
+
+    assert dispatched == 1
+    assert probes.page.evaluate("document.getElementsByName('currentScript').length") >= 1
+    assert len(ours(errors)) == 1
+    assert "currentScript" in ours(errors)[0].removeprefix(PREFIX)
+    assert [error for error in errors if error.startswith("uncaught")] == []
+    assert probes.page.evaluate("lf.streams") == []
+    assert [url for url in requested if "127.0.0.1:9" in url or "undefined" in url] == []
+
+
 @pytest.mark.spec(SUBSCRIBING)
 @pytest.mark.spec("fragments.md#the-template-tags")
 def test_the_client_waits_for_htmx_whatever_the_tag_order(probes: Probes, errors: list[str]) -> None:

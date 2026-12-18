@@ -7,7 +7,14 @@
   // The stream URL's limit, in encoded bytes (docs/spec/settings.md#module-constants).
   const URL_BUDGET = 6000;
   const WRAPPER = "[data-lf-fragment]";
-  const config = document.currentScript.dataset;
+  // An element in the page named `currentScript` shadows the property: the configuration
+  // comes only from a real script element (docs/spec/client.md#subscribing, "start-up").
+  const script = document.currentScript;
+  if (!(script instanceof HTMLScriptElement)) {
+    console.error(`${PREFIX} document.currentScript isn't the client's script element (an element named currentScript shadows it), so the client does nothing`);
+    return;
+  }
+  const config = script.dataset;
 
   const random = (low, high) => low + Math.random() * (high - low);
   const bytes = (text) => new TextEncoder().encode(text).length;
