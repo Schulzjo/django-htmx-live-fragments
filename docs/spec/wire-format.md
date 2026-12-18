@@ -60,6 +60,11 @@ there are none. When catch-up is impossible, `refresh-all` takes its place, and 
 the skipped and failed refs too: the client refreshes every ref on the page
 ([client.md](client.md#refreshing), "fan-out").
 
+A time read back from `lf:last:<h>` or `lf:gap` that isn't 1 to 15 ASCII digits is read as
+the time of the read, and logged as a `WARNING` naming the key. The topic then counts as
+just published, and a gap makes catch-up impossible. A corrupt key costs refreshes and
+never refuses a connect.
+
 **Every event has a `data:` line**, empty when there is nothing to say: SSE never
 dispatches an event without data, so a bare `event: rotate` would never reach the client.
 **Every event the client may resume from has an `id`**, heartbeats included: a frame with

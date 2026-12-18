@@ -39,7 +39,10 @@ Each rule has a name in bold. Other files cite a rule by its group and name.
   ([stream.md](stream.md#limits-on-the-connect-path)).
 - **Start-up.** On `DOMContentLoaded`, or at once if the document has already loaded. A
   page with no fragments opens no stream. If `window.htmx` is missing, `console.error`
-  names the requirement and the script does nothing more.
+  names the requirement and the script does nothing more. The script reads its
+  configuration from its own script element. If `document.currentScript` isn't a
+  `<script>` element (an element in the page named `currentScript` shadows it), the
+  script logs this with `console.error` and does nothing more.
 - **One EventSource per page**, two only while a handover overlaps them. Opening a stream
   does nothing while one is open or opening, unless it is the new half of a handover, so
   two paths that both reopen ([refused stream and back/forward cache](#reconnecting),

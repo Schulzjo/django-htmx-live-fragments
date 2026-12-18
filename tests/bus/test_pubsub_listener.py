@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -716,6 +717,134 @@ async def test_last_gap_is_the_stored_gap_or_none(
 
     direct.set("lf:gap", GAP, ex=60)
     assert await backend.last_gap() == GAP
+
+
+FRAMES = "wire-format.md#frames"
+# What no stored time is: each fails one way a reader of 1 to 15 ASCII digits could go wrong.
+NOT_TIMES = ["not-a-number", "", "-5", "1.5", "٣", " 7", "7\n", "1" * 16]
+
+
+@pytest.fixture
+def gap_restored(direct: redis.Redis) -> Iterator[None]:
+    """Puts `lf:gap` back as it was: a corrupt one left behind makes every later connect refresh all."""
+    stored = direct.get("lf:gap")
+    ttl = direct.pttl("lf:gap")
+    yield
+    direct.delete("lf:gap")
+    if stored is not None:
+        direct.set("lf:gap", stored, px=ttl if isinstance(ttl, int) and ttl > 0 else None)
+
+
+def warnings_of(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        record
+        for record in caplog.records
+        if record.name == "django_live_fragments" and record.levelno >= logging.WARNING
+    ]
+
+
+@pytest.mark.spec(FRAMES)
+@pytest.mark.spec("settings.md#logging")
+@pytest.mark.parametrize(
+    "value", NOT_TIMES, ids=["text", "empty", "negative", "decimal", "arabic-digit", "space", "newline", "16-digits"]
+)
+@pytest.mark.usefixtures("gap_restored")
+@pytest.mark.asyncio
+async def test_a_stored_gap_that_is_not_a_time_reads_as_now(
+    direct: redis.Redis,
+    build: Callable[[str], PubSubBackend],
+    bus_url: str,
+    caplog: pytest.LogCaptureFixture,
+    value: str,
+) -> None:
+    backend = build(bus_url)
+    direct.set("lf:gap", value, ex=60)
+    caplog.set_level(logging.WARNING, logger="django_live_fragments")
+
+    before = now_ms()
+    gap = await backend.last_gap()
+    after = now_ms()
+
+    assert gap is not None
+    assert before <= gap <= after
+    (record,) = warnings_of(caplog)
+    assert record.levelno == logging.WARNING
+    assert "lf:gap" in record.getMessage()
+
+
+@pytest.mark.spec(FRAMES)
+@pytest.mark.parametrize("value", ["7", str(GAP), "9" * 15])
+@pytest.mark.usefixtures("gap_restored")
+@pytest.mark.asyncio
+async def test_a_stored_gap_of_1_to_15_digits_is_read_as_it_is(
+    direct: redis.Redis,
+    build: Callable[[str], PubSubBackend],
+    bus_url: str,
+    caplog: pytest.LogCaptureFixture,
+    value: str,
+) -> None:
+    backend = build(bus_url)
+    direct.set("lf:gap", value, ex=60)
+    caplog.set_level(logging.WARNING, logger="django_live_fragments")
+
+    assert await backend.last_gap() == int(value)
+    assert warnings_of(caplog) == []
+
+
+@pytest.mark.spec(FRAMES)
+@pytest.mark.asyncio
+async def test_a_stored_last_time_that_is_not_a_time_reads_as_now(
+    direct: redis.Redis, build: Callable[[str], PubSubBackend], bus_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    backend = build(bus_url)
+    corrupt, real, absent = a_topic(), a_topic(), a_topic()
+    direct.set(f"lf:last:{hashed(corrupt)}", "not-a-number", ex=60)
+    direct.set(f"lf:last:{hashed(real)}", GAP, ex=60)
+    caplog.set_level(logging.WARNING, logger="django_live_fragments")
+
+    before = now_ms()
+    published = await backend.last_published([corrupt, real, absent])
+    after = now_ms()
+
+    assert set(published) == {corrupt, real}
+    assert before <= published[corrupt] <= after
+    assert published[real] == GAP
+    (record,) = warnings_of(caplog)
+    assert f"lf:last:{hashed(corrupt)}" in record.getMessage()
+
+
+@pytest.mark.spec(FRAMES)
+@pytest.mark.spec("stream.md#stream-lifecycle")
+@pytest.mark.asyncio
+async def test_a_corrupt_gap_makes_a_connect_refresh_all_not_503(
+    direct: redis.Redis, registry: None, library: str, bus_url: str, gap_restored: None
+) -> None:
+    topic = a_topic()
+    type(
+        "CorruptGap",
+        (LiveFragment,),
+        {
+            "name": "gap.note",
+            "template": "testapp/_note.html",
+            "allowed": lambda _: True,
+            "refresh_on": lambda _: [topic],
+        },
+    )
+    with override_settings(LIVE_FRAGMENTS={"BACKEND": FORCED[library], "BACKEND_URL": bus_url}):
+        # Once the listener is up: a listener that finds no `lf:alive` writes a gap of its own.
+        warm = await AsyncClient().get(f"/_live/stream/?f=gap.note&since={now_ms()}")
+        await StreamReader(warm).close()
+        direct.set("lf:gap", "not-a-number", ex=60)
+
+        response = await AsyncClient().get(f"/_live/stream/?f=gap.note&since={now_ms()}")
+        assert response.status_code == HTTPStatus.OK
+        reader = StreamReader(response)
+        try:
+            frames = [await reader.frame(), await reader.frame(within=SECONDS)]
+        finally:
+            await reader.close()
+
+    assert [frame.event for frame in frames] == ["heartbeat", "refresh-all"]
 
 
 @pytest.mark.spec(CLIENTS)

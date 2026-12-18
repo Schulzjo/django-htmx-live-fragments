@@ -44,6 +44,7 @@ above all, a keyed fragment's `allowed()` must authorise `self.key`.
 | An anonymous request for a non-public fragment | not subscribed; 403 on refresh | [stream.md](stream.md#the-stream-view) |
 | More than `MAX_REFS` refs | `event: warning`, a server log line, at most `MAX_REFS` subscribed | [stream.md](stream.md#limits-on-the-connect-path) |
 | A forged or malformed `dropped` | a malformed one is ignored; a well-formed one adds only a false number to a warning line | [stream.md](stream.md#limits-on-the-connect-path) |
+| An element named `currentScript` injected through the host app's HTML (DOM clobbering) | the client logs and opens no stream. Live updates stop on that page, and no request goes to a URL the element names | [client.md](client.md#subscribing) |
 | Opening many streams from one session or IP | no limit in the package; a per-IP limit at the proxy | [below](#a-limit-on-concurrent-streams) |
 
 Before the first release candidate, a one-page threat model in `docs/threat-model.md`

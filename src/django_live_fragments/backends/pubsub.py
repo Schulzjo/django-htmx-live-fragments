@@ -12,6 +12,7 @@ import hashlib
 import logging
 import os
 import random
+import re
 import threading
 import time
 import weakref
@@ -37,6 +38,10 @@ SCHEMES = {
 }
 # The command connections one listener keeps, however many streams it serves.
 _COMMAND_CONNECTIONS = 10
+# A time the package stores on the bus, in ms (docs/spec/wire-format.md#frames).
+_STORED_TIME = re.compile(rb"[0-9]{1,15}")
+# What a URL's scheme may be (RFC 3986), so that a refused URL's message names no more of it.
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
 
 logger = logging.getLogger("django_live_fragments")
 
@@ -84,9 +89,11 @@ def _for_library(library: ModuleType, url: str) -> str:
     scheme, separator, rest = url.partition("://")
     written = SCHEMES[library.__name__].get(scheme) if separator else None
     if written is None:
+        # Never the URL itself: it may carry the bus password.
+        found = f"not {scheme}://" if separator and _SCHEME.fullmatch(scheme) else "and it has no scheme"
         msg = (
             f"LIVE_FRAGMENTS['BACKEND_URL'] must start with valkey://, valkeys://, redis://, rediss:// "
-            f"or unix://, not {url!r}."
+            f"or unix://, {found}."
         )
         raise ImproperlyConfigured(msg)
     return f"{written}://{rest}"
@@ -255,11 +262,15 @@ class PubSubBackend(Backend):
         if not topics:
             return {}
         values = await self._read("MGET", *(f"lf:last:{_hashed(topic)}" for topic in topics))
-        return {topic: int(value) for topic, value in zip(topics, values, strict=True) if value is not None}
+        return {
+            topic: _stored_time(f"lf:last:{_hashed(topic)}", value)
+            for topic, value in zip(topics, values, strict=True)
+            if value is not None
+        }
 
     async def last_gap(self) -> int | None:
         value = await self._read("GET", "lf:gap")
-        return None if value is None else int(value)
+        return None if value is None else _stored_time("lf:gap", value)
 
     async def _read(self, *command: object) -> Any:
         # The caller's deadline bounds the read: a connect's reads share CONNECT_TIMEOUT. A
@@ -288,6 +299,15 @@ class PubSubBackend(Backend):
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def _stored_time(key: str, value: bytes | str) -> int:
+    """The time `key` holds; one that isn't a time is read as now, so it costs refreshes, not connects."""
+    raw = value.encode("utf-8", "replace") if isinstance(value, str) else value
+    if _STORED_TIME.fullmatch(raw):
+        return int(raw)
+    logger.warning("The bus key %s holds %.40r, which isn't a time; read as now. Delete the key.", key, value)
+    return _now_ms()
 
 
 def _reconnect_bound(attempt: int) -> float:
