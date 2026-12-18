@@ -51,6 +51,31 @@ times the package stores respect it. Two projects, or staging and production, on
 Valkey or Redis server trigger each other's refreshes but catch up only from their own
 times. Give each project its own server.
 
+### A private bus with a password
+
+Anyone who reaches the bus can publish on the package's channels, and every browser
+showing a topic then fetches its fragments again; anyone who can write its keys can make
+catch-up refresh everything. That is load on your app, never content: no HTML travels on
+the bus ([threat-model.md](threat-model.md#outside-these-four)). Keep the bus to the app:
+
+- a password (`requirepass`), or an ACL user limited to the package's keys and
+  channels, `lf:*`, named in `BACKEND_URL` (`redis://lf:<password>@bus:6379/0`);
+- TLS between hosts: `rediss://` or `valkeys://`;
+- no port published beyond the app's network: no `ports:` for the bus in Docker Compose,
+  and a firewall or security group that admits only the app's hosts.
+
+The ACL user, as a line of the server's configuration file or ACL file:
+
+```
+user lf on >CHANGE-ME resetkeys ~lf:* resetchannels &lf:* +@all -@dangerous -@scripting -scan -randomkey -pubsub -client|tracking
+```
+
+It reads and writes only keys and channels that start with `lf:`. It can't run the
+dangerous commands (`FLUSHALL`, `FLUSHDB`, `CONFIG`, `KEYS`, `SHUTDOWN` and the like) or
+scripts and functions, and it can't learn other keys' or channels' names with `SCAN`,
+`RANDOMKEY`, `PUBSUB` or `CLIENT TRACKING`. Other keys' values and other channels'
+messages stay out of its reach.
+
 ### No eviction of the package's keys
 
 Catch-up reads the time each topic was last published from keys the package keeps on the
@@ -169,6 +194,8 @@ handle_path /static/* {
 ```caddyfile
 # Caddy in front of uvicorn: HTTP/2 and TLS to the browser, HTTP/1.1 to uvicorn. Caddy
 # flushes a `text/event-stream` response as it comes, so the stream needs nothing here.
+# Unlike the nginx example, this sets no limit on open streams per client address: Caddy
+# has none built in (docs/deployment.md, "A limit on streams per IP").
 
 localhost {
 	# A certificate from Caddy's own local CA, as it gives `localhost`; a deployment names
@@ -203,6 +230,32 @@ Limit them at the proxy.
   Caddy built with `xcaddy`, limits the rate of requests per address, which bounds how
   fast streams are opened rather than how many stay open. Otherwise, set the limit at the
   load balancer or firewall in front of Caddy.
+
+## A Content Security Policy
+
+The client's stream and its refreshes are requests to the page's own origin, and the client
+is one static file with no inline script and no `eval`. So this policy costs the package
+nothing:
+
+```http
+Content-Security-Policy: connect-src 'self'; script-src 'self'
+```
+
+Where `STATIC_URL` is on another origin, such as a CDN, add that origin to `script-src`.
+Under `script-src 'self'`, htmx can't evaluate strings, so your own `hx-on` attributes,
+`js:` values and event filters need `'unsafe-eval'` in it; the package's attributes use
+none of them. With `connect-src 'self'`, the browser refuses a fetch, an XHR or an
+EventSource to any other origin, whatever a script on the page asks, though not an image
+or a form.
+
+The client reads its configuration only from its own `<script>` element, so an element
+injected into the page with `name="currentScript"` stops it rather than redirecting its
+stream ([client.md](spec/client.md#subscribing)). Other properties of `document` can be
+shadowed the same way, by the `name` of a form, image, embed, iframe or object, or by an
+object's `id`. The client and htmx use some of them, such as `querySelectorAll`: an
+injected `<form name="querySelectorAll">` or `<object id="querySelectorAll">` stops live
+updates on that page. If your pages show HTML that users write, use a sanitiser that
+strips `name` attributes, and `id` from `<object>` (or drops `<object>` elements).
 
 ## `STREAM_MAX_AGE` and the platform's request timeout
 

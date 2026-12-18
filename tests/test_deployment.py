@@ -23,6 +23,7 @@ from tests.conformance import prose_lines
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "docs" / "deployment.md"
+README = ROOT / "README.md"
 SPEC = ROOT / "docs" / "spec"
 PROXIES = ROOT / "tests" / "proxies"
 
@@ -47,6 +48,23 @@ PHRASES = {
     ),
     "No cluster mode": re.compile(r"`MGET`.*Cluster refuses.*Use a single server", re.DOTALL),
 }
+# What only the private bus says: each of its three measures, and the ACL user's line.
+PRIVATE_BUS = {
+    "credentials": re.compile(
+        r"a password \(`requirepass`\), or an ACL user limited to the package's keys and\s+channels, `lf:\*`"
+    ),
+    "tls": re.compile(r"TLS between hosts: `rediss://` or `valkeys://`"),
+    "network": re.compile(r"no port published beyond the app's network"),
+}
+# The ACL user the docs give, which tests/bus/test_bus_acl.py creates on each server.
+ACL_USER = re.compile(r"^user lf on >CHANGE-ME (?P<rules>.+)$")
+ACL_RULES = (
+    "resetkeys ~lf:* resetchannels &lf:* +@all -@dangerous -@scripting -scan -randomkey -pubsub -client|tracking"
+)
+# The policy the docs give, which tests/browser/test_csp.py serves the probe page under.
+POLICY = "Content-Security-Policy: connect-src 'self'; script-src 'self'"
+# The elements tests/browser/test_csp.py injects, each of which stops live updates.
+SHADOWING = ('<form name="querySelectorAll">', '<object id="querySelectorAll">')
 BOLD_LEAD = re.compile(r"- \*\*(?P<lead>[^*]+?)\.\*\*")
 
 
@@ -174,3 +192,73 @@ def test_every_link_in_the_deployment_docs_resolves() -> None:
                 broken.append(target)
 
     assert broken == []
+
+
+def acl_rules() -> str:
+    """The rules of the ACL user the docs give, after its name and password."""
+    (block,) = [block for block in blocks("") if ACL_USER.match(block)]
+    match = ACL_USER.match(block.strip())
+    assert match
+    return match["rules"]
+
+
+def policy() -> str:
+    """The value of the Content-Security-Policy header the docs give."""
+    (block,) = blocks("http")
+    name, _, value = block.strip().partition(": ")
+    assert name == "Content-Security-Policy"
+    return value
+
+
+def test_the_docs_require_a_private_bus_with_a_password() -> None:
+    headings = _headings()
+    text = _subsection("A private bus with a password")
+
+    assert headings[headings.index("One bus per project") + 1] == "A private bus with a password"
+    assert {name: bool(phrase.search(text)) for name, phrase in PRIVATE_BUS.items()} == dict.fromkeys(PRIVATE_BUS, True)
+    assert acl_rules() == ACL_RULES
+    assert f"user lf on >CHANGE-ME {ACL_RULES}" in text
+    # The threat model's bus bullet points here.
+    assert "(deployment.md#a-private-bus-with-a-password)" in (ROOT / "docs" / "threat-model.md").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_the_docs_give_a_content_security_policy() -> None:
+    text = _section(PAGE, "A Content Security Policy")
+
+    assert f"```http\n{POLICY}\n```" in text
+    assert policy() == POLICY.partition(": ")[2]
+    assert re.search(r"strips\s+`name`\s+attributes,\s+and\s+`id`\s+from\s+`<object>`", text)
+    # connect-src covers requests from scripts, not images or forms (tests/browser/test_csp.py).
+    assert re.search(r"refuses\s+a\s+fetch,\s+an\s+XHR\s+or\s+an\s+EventSource\s+to\s+any\s+other\s+origin", text)
+    assert re.search(r"not\s+an\s+image\s+or\s+a\s+form\.", text)
+    assert [element for element in SHADOWING if f"`{element}`" not in text] == []
+    # A shadowed readyState doesn't stop the client, which starts on `load` instead.
+    assert "readyState" not in text
+    assert re.search(r"`hx-on`.*`'unsafe-eval'`", text, re.DOTALL)
+    assert "`STATIC_URL`" in text
+    assert "(spec/client.md#subscribing)" in text
+
+
+@pytest.mark.spec(PER_IP)
+def test_the_caddy_example_says_it_has_no_stream_limit() -> None:
+    comments = " ".join(
+        line.strip().lstrip("#").strip()
+        for line in (PROXIES / "Caddyfile").read_text(encoding="utf-8").splitlines()
+        if line.strip().startswith("#")
+    )
+
+    assert "Unlike the nginx example, this sets no limit on open streams per client address" in comments
+    assert '"A limit on streams per IP"' in comments
+    assert "A limit on streams per IP" in _headings()
+
+
+def test_the_readme_says_when_to_set_a_small_stream_max_age() -> None:
+    longest = conf.Settings().STREAM_MAX_AGE * stream.ROTATE_SPREAD[1] + stream.ROTATE_GRACE
+    text = _section(README, "Quick start")
+    (paragraph,) = [part for part in text.split("\n\n") if "timing of a change" in part]
+
+    assert "set a small `STREAM_MAX_AGE`" in paragraph
+    assert f"up to {longest:,.0f} s at the default" in paragraph
+    assert "docs/threat-model.md#a-revoked-user)" in paragraph

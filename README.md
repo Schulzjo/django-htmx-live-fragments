@@ -129,6 +129,12 @@ production, as [the deployment docs](https://github.com/Schulzjo/django-htmx-liv
 show. `runserver` is WSGI unless `daphne` is installed and listed first in
 `INSTALLED_APPS`, and under WSGI the stream raises `ImproperlyConfigured`.
 
+**Where the timing of a change is itself sensitive**, set a small `STREAM_MAX_AGE` in
+`LIVE_FRAGMENTS`. A user whose access you revoke loses the fragment at its next refresh,
+but their open stream goes on telling them *when* it changes, never what, until it
+rotates: up to 1,090 s at the default
+([threat model](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/threat-model.md#a-revoked-user)).
+
 **Your own htmx inside a fragment** works as anywhere else, with one difference: nine
 attributes, among them `hx-target`, `hx-swap` and `hx-confirm`, are not inherited across a
 fragment's edge. A button inside a fragment doesn't pick up `hx-target` from your

@@ -124,7 +124,8 @@ A key, or a whole ref, made up to reach another object or to break something.
 ## Outside these four
 
 - **The bus.** Anyone who can publish on it can make every subscribed browser re-fetch its
-  fragments: load, never content. Keep it on a private network, with a password.
+  fragments: load, never content. Keep it on a private network, with a password
+  ([deployment.md](deployment.md#a-private-bus-with-a-password)).
 - **The project's own fragments.** A fragment whose `allowed()` is wrong leaks through the
   refresh view exactly as a wrong permission check leaks through any view.
 

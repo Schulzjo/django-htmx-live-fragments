@@ -1,5 +1,7 @@
 # Caddy in front of uvicorn: HTTP/2 and TLS to the browser, HTTP/1.1 to uvicorn. Caddy
 # flushes a `text/event-stream` response as it comes, so the stream needs nothing here.
+# Unlike the nginx example, this sets no limit on open streams per client address: Caddy
+# has none built in (docs/deployment.md, "A limit on streams per IP").
 
 localhost {
 	# A certificate from Caddy's own local CA, as it gives `localhost`; a deployment names
