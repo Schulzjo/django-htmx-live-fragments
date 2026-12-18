@@ -1,11 +1,13 @@
 ---
 name: impl-plan
-description: Draft or revise the phase plans of the initial implementation from the spec report - one file per phase in .plans/, each in the shape of a phase issue, with a coverage check that places every spec section and required test exactly once. Run in a new session.
-argument-hint: "[phases to revise, e.g. 3 4: the spikes changed the spec; default: draft all]"
+description: Plan work packages in .plans/ - the phases of the initial implementation from the spec report (one file per phase, with a coverage check that places every spec section and required test exactly once), or one package from a source such as a security review or a bug report, with every item of the source given a PR or a reason. Run in a new session.
+argument-hint: "[phases to revise, e.g. 3 4; or a source: a file, an issue #N or a URL; default: draft all phases]"
 disable-model-invocation: true
 ---
 
-Draft the implementation plan of 0.1.0, or revise the phases named here: $ARGUMENTS.
+If `$ARGUMENTS` names a source (a file, an issue `#N`, a URL) rather than phase numbers,
+plan one package from it, as *A package from a source* below says. Otherwise draft the
+implementation plan of 0.1.0, or revise the phases named here: $ARGUMENTS.
 Write files in `.plans/` only: post nothing, write no code, change nothing under `docs/`.
 
 Read first: AGENTS.md (above all *How a change is made*), `docs/spec/index.md`,
@@ -61,9 +63,40 @@ package doing; when a required test covers its consequences, name that test in t
 reason. Check the file against `.plans/spec-report.json` with `.plans/check_coverage.py`
 (write it if it's missing, and keep it there), not by reading.
 
+## A package from a source
+
+`.plans/pkg-<slug>.md`, in the shape of a phase file (Why / After this package / PRs / Not
+in this package / Notes / Done when / Spec), ready to be posted as the package's issue.
+The inventory, the ledger and the coverage file above are for phases; here the source is
+the inventory.
+
+- **Read the source in full**, and check each item against the code and the spec on the
+  base branch (AGENTS.md): what it claims, whether the repository already says so, and
+  what it would take.
+- **Items:** a table of every item of the source: its number or title there, its severity
+  as the source gives it, and what happens to it: the PR that handles it, or *accepted*
+  with the reason (the spec accepts it, it is documented in a named page). An item handled
+  only in part says which part goes where. No item is left out: one nobody decided comes
+  back in the next review.
+- **PRs** as for a phase, each naming the source's items it handles where a phase names
+  sections, and the spec sections it changes. A spec edit a PR makes is worded in its
+  block, word for word, or in a PR plan the block links: `/impl-pr` doesn't stop for an
+  edit that is worded. One that changes behaviour a user sees is also a question for the
+  maintainer.
+- **A PR plan that already exists** for a branch of the package (`.plans/<branch slug>.md`)
+  is kept, and named in the block's `Local:` bullet.
+- **A source that stays local** (an unpublished review) is named in a `Local:` bullet; the
+  rest of the file says what it showed.
+- **Done when:** every PR merged, every item has its PR or its reason, and the CI jobs the
+  PRs reach pass.
+
+The spec may change in such a package where the source shows it must; *Rules* below holds
+otherwise.
+
 ## Rules
 
-- The spec is the finished design. Don't review it, improve it or change it.
+- The spec is the finished design. Don't review it, improve it or change it, except
+  where a source's package words a change, as above.
 - Answer from the repository before asking: the spec, the decisions, the merged code,
   `tests/conformance.py`, the ledger. What none of them settles goes under "Questions for
   the maintainer", numbered, each written as AGENTS.md's *Conventions* say a question is:

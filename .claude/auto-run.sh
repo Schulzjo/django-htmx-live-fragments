@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 # Runs `/impl-pr auto` PR after PR, each in a new background session with Remote Control on,
 # so each one shows in claude.ai/code and the Claude app while it runs. It goes on while each
-# PR merges by itself, and stops at the end of the phase, at a PR that can't merge on its own,
+# PR merges by itself, and stops at the end of the work package, at a PR that can't merge on its own,
 # or when its budget is used. At a usage limit (the session's status `limited`, or the limit's
 # message) it waits for the reset and resumes the session; after an API error (a connection
 # lost mid-response) it waits a little and resumes it.
 #
 # Run it from the main checkout, in a terminal left open (the Mac is kept awake meanwhile):
-#   .claude/auto-run.sh                        # at most 4 PRs, within the current phase
-#   .claude/auto-run.sh --max-prs 8 --until '2026-12-01 07:00' --across-phases
+#   .claude/auto-run.sh                        # at most 4 PRs, within the current package
+#   .claude/auto-run.sh --max-prs 8 --until '2026-12-01 07:00' --across-packages
 # Its log is .plans/auto/run.log; each session's last word is .plans/auto/status.json.
 set -euo pipefail
 
 MAX_PRS=4
 UNTIL=""
 MODEL="opus"
-ACROSS_PHASES=0
+ACROSS_PACKAGES=0
 POLL=${AUTO_RUN_POLL:-60}            # seconds between looks at the session
 LIMIT_WAIT=${AUTO_RUN_LIMIT_WAIT:-900}     # seconds to wait at a usage limit when its reset time can't be read
 MAX_RESUMES=30     # usage-limit resumes per PR, about 7 h at LIMIT_WAIT
@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
     --max-prs) MAX_PRS="$2"; shift 2 ;;
     --until) UNTIL="$2"; shift 2 ;;
     --model) MODEL="$2"; shift 2 ;;
-    --across-phases) ACROSS_PHASES=1; shift ;;
+    --across-packages) ACROSS_PACKAGES=1; shift ;;
     -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
@@ -128,7 +128,7 @@ print(int((at - now).total_seconds()) + 120)
 
 # Prints the id of a new background session running $1 as its prompt.
 # A background session otherwise has to move into a worktree under .claude/worktrees/ before
-# its first edit. /impl-pr works in the main checkout: the plans, the phase files and the
+# its first edit. /impl-pr works in the main checkout: the plans, the package files and the
 # reviewer's memory are gitignored and missing from a new worktree, and only one session
 # runs at a time.
 start_session() {
@@ -212,7 +212,7 @@ preflight() {
 caffeinate -dimsu -w $$ &
 
 merged=0
-log "start: at most $MAX_PRS PRs${UNTIL:+, none started after $UNTIL}, model $MODEL$([ $ACROSS_PHASES = 1 ] && echo ', across phases')"
+log "start: at most $MAX_PRS PRs${UNTIL:+, none started after $UNTIL}, model $MODEL$([ $ACROSS_PACKAGES = 1 ] && echo ', across packages')"
 
 while :; do
   if [ "$merged" -ge "$MAX_PRS" ]; then log "stop: $merged PRs merged, the budget"; break; fi
@@ -237,7 +237,7 @@ while :; do
       out=limited
     fi
     case "$out" in
-      merged|phase-done|blocked) break ;;
+      merged|package-done|blocked) break ;;
       held)
         if [ -z "$held_told" ]; then
           notify "PR $((merged + 1)) waits for your answer, in session '$label'"
@@ -295,7 +295,7 @@ while :; do
 
     # The session's turn ended without a final status: a usage limit, or it stopped.
     sleep 5; out=$(outcome)
-    case "$out" in merged|phase-done|blocked|held|limited) continue ;; esac
+    case "$out" in merged|package-done|blocked|held|limited) continue ;; esac
     # A turn that ended on a running background task isn't the session's end: the task's
     # notification starts its next turn. A task that hangs is told as a stall above, and
     # MAX_HOURS_PER_PR ends the wait. A session no longer listed can't be woken.
@@ -321,11 +321,11 @@ while :; do
     merged)
       merged=$((merged + 1))
       claude stop "$id" >/dev/null 2>&1 || true ;;
-    phase-done)
+    package-done)
       merged=$((merged + 1))
       claude stop "$id" >/dev/null 2>&1 || true
-      if [ "$ACROSS_PHASES" = 1 ]; then continue; fi
-      notify "Phase done after $merged PRs: its digest is in $AUTO/"
+      if [ "$ACROSS_PACKAGES" = 1 ]; then continue; fi
+      notify "Package done after $merged PRs: its digest is in $AUTO/"
       break ;;
     blocked)
       notify "PR $((merged + 1)) can't merge on its own: ${reason:-see $STATUS}. Session '$label' stays open until the next run."
