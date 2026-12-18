@@ -190,15 +190,81 @@ def test_ci_s_browser_job_runs_the_readme_s_bus() -> None:
 
 @pytest.mark.spec(PACKAGING)
 def test_the_release_candidate_runs_the_checks_on_the_wheel_from_testpypi() -> None:
+    build = _job("release-candidate.yml", "build")
     publish = _job("release-candidate.yml", "publish")
     install = _job("release-candidate.yml", "install")
 
+    assert re.search(r"run: uv build$", build, re.MULTILINE)
+    assert re.search(r"run: uv run .*tests/quickstart\.py wheel dist/\*\.whl$", build, re.MULTILINE)
     assert "--publish-url https://test.pypi.org/legacy/" in publish
     assert "--index-url https://test.pypi.org/simple/" in install
     assert "sha256sum --check" in install
     assert README_BUS.search(install)
     assert re.search(r'run: uv run .*tests/quickstart\.py run "from-testpypi/\$WHEEL"$', install, re.MULTILINE)
     assert re.search(r"run: uv run .*python tests/licences\.py$", install, re.MULTILINE)
+
+
+RELEASE = "release-candidate.yml"
+PINNED = re.compile(r"^\S+@[0-9a-f]{40}(?: #.*)?$")
+
+
+def _steps(job: str) -> list[str]:
+    """A job's steps, each as its own text."""
+    steps = job.split("\n    steps:\n", 1)[1]
+    return re.split(r"^      - ", steps, flags=re.MULTILINE)[1:]
+
+
+def test_only_the_publishing_job_of_the_release_candidate_holds_the_token() -> None:
+    text = (WORKFLOWS / RELEASE).read_text(encoding="utf-8")
+    jobs = text.split("\njobs:\n", 1)
+
+    assert re.search(r"^permissions:\n  contents: read\n\Z", jobs[0], re.MULTILINE)
+    assert text.count("id-token") == 1
+    assert "      id-token: write" in _job(RELEASE, "publish")
+    assert "uv build" in _job(RELEASE, "build")
+    # `write-all` grants the token without naming it: every other job inherits `contents: read`.
+    others = [name for name in re.findall(r"^  (\S+):$", jobs[1], re.MULTILINE) if name != "publish"]
+    assert others == ["build", "install"]
+    for name in others:
+        assert not re.search(r"^    permissions:", _job(RELEASE, name), re.MULTILINE), name
+
+
+def test_the_publishing_job_only_downloads_and_uploads_the_build() -> None:
+    build = _job(RELEASE, "build")
+    publish = _job(RELEASE, "publish")
+    steps = _steps(publish)
+    uses = [m.group(1) for step in steps if (m := re.match(r"uses: (.*)", step))]
+    runs = [step for step in steps if step.startswith("run:")]
+    artifact = re.compile(r"^\s+name: (\S+)$", re.MULTILINE)
+
+    assert re.search(r"^    needs: build$", publish, re.MULTILINE)
+    assert len(uses) == len(steps) - 1, "every step but the upload is a pinned action"
+    assert all(PINNED.match(action) for action in uses), uses
+    assert [action.split("@")[0] for action in uses] == ["actions/download-artifact", "astral-sh/setup-uv"]
+    setup_uv = steps[1]
+    assert re.search(r'^\s+version: "\d+\.\d+\.\d+"$', setup_uv, re.MULTILINE)
+    assert re.search(r"^\s+enable-cache: false$", setup_uv, re.MULTILINE)
+    assert re.search(r"^\s+require-checksums: true$", setup_uv, re.MULTILINE)
+    assert len(runs) == 1
+    assert runs[0].startswith("run: uv publish --trusted-publishing always ")
+    assert runs[0].rstrip().endswith(" dist/*")
+    assert not re.search(r"checkout|uvx|pip |uv build|uv run|uv sync", publish)
+    assert not re.search(r"^    (container|services):", publish, re.MULTILINE)
+    upload = next(step for step in _steps(build) if step.startswith("uses: actions/upload-artifact@"))
+    assert PINNED.match(upload.splitlines()[0].removeprefix("uses: "))
+    assert artifact.findall(upload) == artifact.findall(steps[0])
+    assert re.search(r"^\s+path: dist/$", upload, re.MULTILINE)
+    assert re.search(r"^\s+path: dist/$", steps[0], re.MULTILINE)
+
+
+def test_the_install_job_checks_the_hash_the_build_job_computed() -> None:
+    build = _job(RELEASE, "build")
+    install = _job(RELEASE, "install")
+
+    assert re.search(r"^    needs: \[build, publish\]$", install, re.MULTILINE)
+    for name in ("wheel", "sha256", "version"):
+        assert f"{name}: ${{{{ steps.built.outputs.{name} }}}}" in build
+        assert f"{name.upper()}: ${{{{ needs.build.outputs.{name} }}}}" in install
 
 
 @pytest.mark.spec(PACKAGING)

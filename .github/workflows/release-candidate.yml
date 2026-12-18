@@ -14,13 +14,11 @@ permissions:
   contents: read
 
 jobs:
-  publish:
+  # Everything that runs the project's code or fetches a tool unpinned runs here, without the
+  # OIDC token: only `publish` can mint one, and it runs nothing but the upload.
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: testpypi
-    permissions:
-      contents: read
-      id-token: write
     outputs:
       wheel: ${{ steps.built.outputs.wheel }}
       sha256: ${{ steps.built.outputs.sha256 }}
@@ -37,10 +35,37 @@ jobs:
           echo "wheel=$wheel" >> "$GITHUB_OUTPUT"
           echo "sha256=$(sha256sum "dist/$wheel" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "version=$(echo "$wheel" | cut -d- -f2)" >> "$GITHUB_OUTPUT"
-      - run: uv publish --trusted-publishing always --publish-url https://test.pypi.org/legacy/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # Every action pinned by commit, uv by version and checked against the checksum setup-uv
+  # ships for it (`require-checksums` fails a version it has none for, rather than trusting a
+  # manifest it fetches), no checkout and no cache: nothing a later push or another
+  # workflow's cache can change runs while the token exists.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          enable-cache: false
+          require-checksums: true
+      - run: uv publish --trusted-publishing always --publish-url https://test.pypi.org/legacy/ dist/*
 
   install:
-    needs: publish
+    needs: [build, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The bus the README's quick start names, valkey://localhost:6379/0 (tests/quickstart.py).
@@ -50,9 +75,9 @@ jobs:
         ports: ["6379:6379"]
         options: --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
     env:
-      WHEEL: ${{ needs.publish.outputs.wheel }}
-      SHA256: ${{ needs.publish.outputs.sha256 }}
-      VERSION: ${{ needs.publish.outputs.version }}
+      WHEEL: ${{ needs.build.outputs.wheel }}
+      SHA256: ${{ needs.build.outputs.sha256 }}
+      VERSION: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
