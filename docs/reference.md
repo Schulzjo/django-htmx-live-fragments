@@ -176,6 +176,9 @@ topic's SHA-256: topics never appear on the bus in clear
 | `lf:alive` | set with no expiry: its absence tells a listener the bus lost its data, which makes catch-up impossible |
 | `lf:gap` | the time in ms of the last bus gap, kept for `LAST_PUBLISHED_TTL` |
 
+A value in `lf:last:<h>` or `lf:gap` that isn't a time is read as the time of the read, with
+a `WARNING` naming the key: delete the key ([wire-format.md](spec/wire-format.md#frames)).
+
 Keep the bus to one project, with no eviction of these keys and no cluster mode
 ([deployment.md](deployment.md)).
 
@@ -191,3 +194,4 @@ One logger, `django_live_fragments` ([settings.md](spec/settings.md#logging)).
 | `WARNING` | the listener lost its bus connection, once per outage |
 | `INFO` | the listener reconnected, naming how long it was down, and sent `refresh-all` |
 | `WARNING` | in `DEBUG`, with `MemoryBackend`, a publish that reached no subscriber |
+| `WARNING` | a time the package keeps on the bus (`lf:last:<h>`, `lf:gap`) isn't one, naming the key |

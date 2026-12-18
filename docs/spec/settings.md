@@ -53,7 +53,7 @@ The package has no exceptions of its own. Configuration mistakes raise Django's
 
 ## Logging
 
-One logger, `django_live_fragments`, and six kinds of line:
+One logger, `django_live_fragments`, and seven kinds of line:
 
 | Line | Level | Spec |
 |---|---|---|
@@ -63,3 +63,4 @@ One logger, `django_live_fragments`, and six kinds of line:
 | the listener lost its bus connection; once per outage, not per attempt | `WARNING` | [backends.md](backends.md#the-two-backends) |
 | the listener reconnected, naming how long it was down, and sent `refresh-all` | `INFO` | [backends.md](backends.md#the-two-backends) |
 | in `DEBUG`, a publish that reached no subscriber (`MemoryBackend` only) | `WARNING` | [backends.md](backends.md#the-two-backends) |
+| a time the package keeps on the bus isn't one, naming the key | `WARNING` | [wire-format.md](wire-format.md#frames) |

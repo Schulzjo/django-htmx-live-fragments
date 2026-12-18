@@ -172,7 +172,8 @@ deployment docs state them as requirements:
   ([settings.md](settings.md#system-checks)).
 - **URLs:** `valkey://`, `valkeys://`, `redis://` and `rediss://` are all accepted; the
   scheme is rewritten for the client in use. `unix://` is passed on as it is, and any
-  other scheme raises `ImproperlyConfigured`.
+  other scheme raises `ImproperlyConfigured`, naming the scheme it found and never the
+  URL, which may carry the bus password.
 - **The two clients' APIs are identical** (`valkey-py` is a fork of `redis-py`), so one
   backend serves both.
 - `backends/pubsub.py` is the only module that imports either client library.
