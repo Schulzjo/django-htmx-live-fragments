@@ -83,6 +83,10 @@ the inventory.
   block, word for word, or in a PR plan the block links: `/impl-pr` doesn't stop for an
   edit that is worded. One that changes behaviour a user sees is also a question for the
   maintainer.
+- **A docs PR that gives a configuration to copy** (a bus ACL, a Content Security Policy, a
+  proxy block) is planned as code: the tests that show the configuration does what the
+  page says, with their tier, and a size. A reader runs it as written, and a review reads
+  it as code.
 - **A PR plan that already exists** for a branch of the package (`.plans/<branch slug>.md`)
   is kept, and named in the block's `Local:` bullet.
 - **A source that stays local** (an unpublished review) is named in a `Local:` bullet; the
@@ -111,7 +115,10 @@ otherwise.
 The phase files, the coverage file, and a short summary in chat: each phase with its
 number of PRs, what moved against the phase files as they were (and why), the coverage check's
 result. Then ask the questions with the `AskUserQuestion` tool (at most four per call;
-the rest by number in chat), and stop for the maintainer's review. Once the maintainer
+the rest by number in chat), and stop for the maintainer's review. An answer goes into the
+file it belongs to under `## Decided`, with its question's number and the date, and the
+question leaves *Questions for the maintainer*. A question still open there is asked again
+by `/impl-pr` before the package's next PR starts. Once the maintainer
 approves, end with the **Next for you** block of `.claude/next-steps.md`.
 
 Never post a new issue: `/impl-pr` posts a phase's issue when the phase's first PR starts
