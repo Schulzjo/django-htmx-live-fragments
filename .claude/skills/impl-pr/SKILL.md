@@ -39,7 +39,8 @@ these differences:
   `.plans/auto/status.json`: `{"outcome": …, "branch": …, "pr": <number or null>,
   "reason": "<one sentence>"}`. The driver reads only this file. The outcomes:
   - `merged`: the merge gate below held and the PR is merged; the driver starts the next.
-  - `package-done`: the same, for the package's last PR (its description says `Closes #N`).
+  - `package-done`: the same, for the package's last PR (its description says `Closes #N`),
+    with no question of the package file left unanswered.
   - `held`: a hard stop waits for the maintainer's answer. Not final: write the final
     outcome once the answer is in and the run is done.
   - `limited`: Claude Code's note that the usage limit is reached arrived. Finish the
@@ -50,10 +51,11 @@ these differences:
   - `blocked`: the run can't go on without the maintainer. Each "stop and say" before
     section 2 is one, and so are a check that still fails, CI that can't run and a merge
     gate that doesn't hold. The PR, if there is one, stays open.
-- **Four stops still ask; the others are decided.** Of section 2's stops these need the
-  maintainer: a change to a non-negotiable or an import non-negotiable 1 doesn't allow; a
-  test of a non-negotiable that allows more than it names; a public name the spec doesn't
-  list; a proposed split. For those, write the status `held` with the question as its
+- **Five stops still ask; the others are decided.** A question of the package file that
+  `## Decided` doesn't answer (section 1, step 3) needs the maintainer, and so do four of
+  section 2's stops: a change to a non-negotiable or an import non-negotiable 1 doesn't
+  allow; a test of a non-negotiable that allows more than it names; a public name the spec
+  doesn't list; a proposed split. For those, write the status `held` with the question as its
   reason, send a `PushNotification` if the tool is there, and ask with `AskUserQuestion`
   as section 2 says; the answer is acted on as in any session. Every other stop of
   sections 2 and 4 (a spec edit the package doesn't word, a change to what merged code
@@ -83,8 +85,8 @@ these differences:
      the PR's run must have tested the tree the squash commit gets. If it isn't, `gh pr
      update-branch <n>`, `git pull`, and wait for CI again (not a fix push).
   3. No *wrong* finding is left unfixed. A *hollow* or *missing* one in *Notes* is fine.
-  4. No hard stop is unanswered, and section 5's spec report shows this PR's sections and
-     required tests.
+  4. No hard stop is unanswered, nor any question of the package file, and section 5's
+     spec report shows this PR's sections and required tests.
 
   Then `gh pr merge <n> --squash` (the repository takes the PR's title and description as
   the commit), `git switch <base> && git pull`, and check that
@@ -97,7 +99,8 @@ these differences:
   stops: <reason>").
 - **At `package-done`,** also write `.plans/auto/<the package file's name>-digest.md`, for
   the maintainer's review of the package: each PR of the package with its number, title
-  and size; the spec edits; the package's lines of `decisions.md`; the review findings left unfixed; the
+  and size; the spec edits; the package file's `## Decided` answers; the package's lines of
+  `decisions.md`; the review findings left unfixed; the
   unreviewed fixes, each with its PR and the lines to read; the known flakes still open. At most
   two screens, with links rather than copies.
 
@@ -126,12 +129,20 @@ clean, stop and say what is in it.
    - **Tick what is merged:** for each unticked box of the issue whose branch has a merged
      PR (`gh pr list --state merged --head <branch>`), tick it in the file and update the
      issue from it (`gh issue edit N --body-file …`, the body made the same way).
-3. **Earlier PRs of the package** are merged: `git log --oneline` on `<base>`
+3. **The package's questions:** each question under the file's "Questions for the
+   maintainer" that its `## Decided` section doesn't answer is asked now, before this PR's
+   plan, with the `AskUserQuestion` tool as section 2 asks (the file's
+   options, the recommended one first). Write each answer into `## Decided` (create it
+   after *Not in this package*): the question's number, the answer, and the date; then
+   drop the question from the questions section, and fix every line of the file that
+   named it ("question 1") to say what was decided. Update the issue from the file as in
+   step 2. An answer that adds a PR or drops one is a change of the package: stop and say that `/impl-plan` must revise it.
+4. **Earlier PRs of the package** are merged: `git log --oneline` on `<base>`
    shows them. If one this PR depends on isn't, stop and say which.
-4. **Read in full:** each section the block names; the sections they link to for behaviour
+5. **Read in full:** each section the block names; the sections they link to for behaviour
    this PR uses; the decisions their `**Why:**` lines link; the seed scripts the block
    names (they checked the outside behaviour the tests pin, in `.reviews/assumptions.md`).
-5. **Where things stand:** `uv run pytest --spec-report-json=.plans/spec-report.json`, and
+6. **Where things stand:** `uv run pytest --spec-report-json=.plans/spec-report.json`, and
    the entries for this PR's sections and required tests.
 
 Answer from the repository before asking: the spec, the decisions, the code already

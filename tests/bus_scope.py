@@ -37,6 +37,9 @@ SKIP_SAFE = (
     ".github/dependabot.yml",
     ".github/workflows/nightly.yml",
     ".github/workflows/pr-text.yml",
+    # Builds, checks and publishes the release candidate with `tests/quickstart.py`, which the bus
+    # tier never loads.
+    ".github/workflows/release-candidate.yml",
     # The capacity tier, which a workflow of its own runs; its tests import the bus's fixtures,
     # never the other way round.
     ".github/workflows/capacity.yml",
