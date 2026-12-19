@@ -72,7 +72,7 @@ compare design and requirements, and don't rate packages on these points.
 
 | | Front end | Transport | What travels to the browser | Who may see what | Needs beyond Django | Changes are noticed by | Last release (as of 2026-12-19) |
 |---|---|---|---|---|---|---|---|
-| **This package** | htmx 2 only | SSE | Fragment refs (name and key); the HTML is fetched over plain HTTP | `allowed()` per fragment, re-run on every refresh | ASGI, HTTP/2 to the browser; Valkey or Redis for more than one process | Your `refresh(topic)` call, after commit | 0.1.0.dev0, 2026-12 |
+| **This package** | htmx 2 only | SSE | Fragment refs (name and key); the HTML is fetched over plain HTTP | `allowed()` per fragment, re-run on every refresh | ASGI, HTTP/2 to the browser; Valkey or Redis for more than one process | Your `refresh(topic)` call, after commit | Pre-release |
 | [djhtmx](https://pypi.org/project/djhtmx/) | htmx only | htmx requests, plus SSE or a Channels WebSocket | Component HTML | Your component code | Redis (component state), Channels; Python 3.13+ | `post_save` and `pre_delete` within the acting request; your `emit_sse_event()` call for other sessions | 1.8.0, 2026-12 |
 | [django-sse4htmx](https://pypi.org/project/django-sse4htmx/) | htmx only | SSE, through django-eventstream | HTML, rendered once when sent | django-eventstream's | django-eventstream's | Your sender call | 0.1.1, 2025-01 |
 | [django-htmx-live-trigger](https://pypi.org/project/django-htmx-live-trigger/) | htmx only | WebSocket, through Channels | Event names that trigger htmx requests | The README documents none; the group name comes from the URL | Channels, Daphne and Redis (`channels-redis`, `django-redis`), all required dependencies | Your `trigger()` call | 0.6, 2025-01 |
