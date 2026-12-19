@@ -187,6 +187,8 @@ wrong exactly where it matters — aggregates, permissions, joins.
   the requirements, and uvicorn, nginx and Caddy configurations
 - [Threat model](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/threat-model.md):
   what an attacker can and can't do
+- [Alternatives](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/alternatives.md):
+  how this package differs from the other ways to do live updates in Django
 - [Specification](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/spec/index.md):
   what the package does, precisely
 - [Decisions](https://github.com/Schulzjo/django-htmx-live-fragments/tree/main/docs/decisions):
