@@ -192,6 +192,34 @@ wrong exactly where it matters — aggregates, permissions, joins.
 - [Decisions](https://github.com/Schulzjo/django-htmx-live-fragments/tree/main/docs/decisions):
   why it is this way, and what was rejected
 
+## How it was built
+
+This package was written by an AI coding agent (Claude, in Claude Code), not by hand. Its
+specification was derived from an earlier prototype. The maintainer set the goals, approved
+the specification and the plan of each piece of work, and decided the design questions the
+agent raised. Each pull request's commit names the model that wrote it.
+
+The work was held to a process instead:
+
+- **Specification first.** The
+  [specification](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/spec/index.md)
+  was reviewed in rounds until it could be built as written. Design choices and the
+  alternatives rejected are in the
+  [decisions](https://github.com/Schulzjo/django-htmx-live-fragments/tree/main/docs/decisions).
+- **Tests first, tied to the spec.** Each test names the spec section it proves, and CI
+  fails while a section that promises behaviour has no test. The tests run in three
+  browser engines, against a real Redis or Valkey bus, and behind nginx and Caddy.
+- **Review before merge.** A separate reviewer agent checked each pull request for wrong
+  behaviour and for tests that would pass on broken code. Some pull requests were merged by
+  the agent itself, once CI and that review passed.
+- **Open rules.** The rules the agent works under are in
+  [AGENTS.md](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/AGENTS.md)
+  and [`.claude/`](https://github.com/Schulzjo/django-htmx-live-fragments/tree/main/.claude).
+
+No independent human has reviewed the code or the
+[threat model](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/threat-model.md)
+yet.
+
 ## License
 
 BSD-3-Clause. See
