@@ -31,7 +31,8 @@ Under uvicorn alone, in development, keep to four tabs
 ### File descriptors, threads and memory per worker
 
 Each open stream costs a worker one socket, one idle thread (Django's ASGI handler keeps a
-thread per request until the response ends) and some tens of KB of memory. Raise
+thread per request until the response ends) and about 80 KB of memory, its thread
+included, of which Django and uvicorn take about 58 KB. Raise
 `ulimit -n` and `ulimit -u` (a container's `pids` limit) above the streams a worker serves,
 with room for the refreshes. What sizes a deployment more than the number of connections
 is the refresh load: writes per second to a topic × viewers of that topic × fragments on

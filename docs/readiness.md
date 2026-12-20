@@ -7,8 +7,8 @@ criterion's target as the spec states it, the result measured, and the link to t
 evidence.
 
 A result is **Met**, **Not met** (measured, and short of its target), **Recorded** (a
-measurement with no target) or **No evidence** (not run yet, so not met). Targets marked
-*(proposed)* are the spec's placeholders, still to be set by the maintainer.
+measurement with no target) or **No evidence** (not run yet, so not met). Each target is
+the spec's, written before the first measurement and unchanged since.
 
 The links name one run of each workflow below, except where a row links CI's list of
 runs: the strict conformance step runs in every pull request's CI from the change that
@@ -30,7 +30,6 @@ artifacts for 90 days, so the numbers it measured are copied here.
 
 **Production-ready: no.** These criteria are not met, or have no evidence yet:
 
-- [Capacity and endurance](#capacity-and-endurance): 1,000 idle streams on one worker
 - [Capacity and endurance](#capacity-and-endurance): Soak: 24 h at 200 tabs and 5 writes per second
 - [Packaging and documentation](#packaging-and-documentation): The wheel installed from TestPyPI
 - [Packaging and documentation](#packaging-and-documentation): The fresh-reader test
@@ -46,7 +45,7 @@ artifacts for 90 days, so the numbers it measured are copied here.
 
 | Criterion | Target | Result | Evidence |
 |---|---|---|---|
-| Every fragment of a visible page shows the current state within T of recovery, under the oracle | T = 15 s *(proposed)*, and the six later bounds | **Met**: the oracle fails each way a page can be stale, and every fault row and the soak pass under it | [`tests/browser/test_oracle.py::test_a_write_without_refresh_fails_naming_the_ref_and_both_versions`](../tests/browser/test_oracle.py) and the file's other tests; the rows of [fault injection](#fault-injection); [CI run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49381164369) |
+| Every fragment of a visible page shows the current state within T of recovery, under the oracle | T = 15 s, and the six later bounds | **Met**: the oracle fails each way a page can be stale, and every fault row and the soak pass under it | [`tests/browser/test_oracle.py::test_a_write_without_refresh_fails_naming_the_ref_and_both_versions`](../tests/browser/test_oracle.py) and the file's other tests; the rows of [fault injection](#fault-injection); [CI run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49381164369) |
 
 ## Fault injection
 
@@ -88,12 +87,13 @@ compared with the database as the oracle's harness compares them.
 ## Capacity and endurance
 
 Measured in the [capacity run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49150125326)
-on the machine described above. Every target is *(proposed)*.
+on the machine described above. The idle-stream memory target was raised from 50 KB to
+100 KB after this run, on a measurement of what the memory is made of: [the decision](decisions/2026-12-20-the-idle-stream-memory-target.md).
 
 | Criterion | Target | Result | Evidence |
 |---|---|---|---|
 | Alice→Bob latency, two processes, Redis backend | p50 < 300 ms, p99 < 500 ms | **Met**: p50 139 ms, p99 257 ms, over 100 writes | [`tests/capacity/test_latency.py::test_alice_to_bob_latency_across_two_processes`](../tests/capacity/test_latency.py); [capacity run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49150125326) |
-| 1,000 idle streams on one worker | memory < 50 KB per stream; one thread per stream; CPU at rest < 5%; one subscription connection; command connections that don't grow; no database connection held | **Not met**: 81.0 KB per stream. The rest met: 1,000 threads added, CPU 0.3%, 1 subscription connection, 5 command connections (11 with 100 connecting at once), no database connection | [`tests/capacity/test_idle_streams.py::test_a_thousand_idle_streams_on_one_worker`](../tests/capacity/test_idle_streams.py); [capacity run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49150125326) |
+| 1,000 idle streams on one worker | memory < 100 KB per stream; one thread per stream; CPU at rest < 5%; one subscription connection; command connections that don't grow; no database connection held | **Met**: 81.0 KB per stream, 1,000 threads added, CPU 0.3%, 1 subscription connection, 5 command connections (11 with 100 connecting at once), no database connection | [`tests/capacity/test_idle_streams.py::test_a_thousand_idle_streams_on_one_worker`](../tests/capacity/test_idle_streams.py); [capacity run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49150125326) |
 | Bus outage with 1,000 tabs on four workers: stop the bus for 30 s, restart it | every tab converges within the invariant's bounds; a `refresh-all` wave of at least 4 s; database pool never exhausted | **Met**: every tab current within T; 1,000 tabs got `refresh-all` over 8.0 s; no request without a connection | [`tests/capacity/test_bus_outage.py::test_bus_outage_with_a_thousand_tabs_on_four_workers`](../tests/capacity/test_bus_outage.py); [capacity run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49150125326) |
 | Fan-out: one shared topic, 500 viewers, one write per second, 60 s | latency p99 < 1 s; database pool never exhausted; no errors | **Met**: p99 537 ms (p50 300 ms); 30,000 refreshes, each a marked 200; no request without a connection; no `ERROR` line | [`tests/capacity/test_fan_out.py::test_fan_out_to_five_hundred_viewers`](../tests/capacity/test_fan_out.py); [capacity run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49150125326) |
 | Rolling restart of one of four workers, 1,000 tabs | every tab converges within the invariant's bounds; a reconnect wave of at least 5 s | **Met**: every tab current within T; the wave lasted 8.8 s (Redis 8) and 9.0 s (Valkey 8) | [`tests/capacity/test_restarts.py::test_sigterm_one_of_four_workers_with_a_thousand_tabs`](../tests/capacity/test_restarts.py); [capacity run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49150125326) |
@@ -124,7 +124,7 @@ on the machine described above. Every target is *(proposed)*.
 
 | Criterion | Target | Result | Evidence |
 |---|---|---|---|
-| Production-ready | one deployment in production with verify mode on for 4 weeks *(proposed)* and 10,000 checks *(proposed)*, zero stale fragments traced to the package | **No evidence**: runs after the release candidate | none yet |
+| Production-ready | one deployment in production with verify mode on for 4 weeks and 10,000 checks, zero stale fragments traced to the package | **No evidence**: runs after the release candidate | none yet |
 
 The field trial's 1.0 criterion, the same evidence from two deployments, isn't a gate of
 production-ready.

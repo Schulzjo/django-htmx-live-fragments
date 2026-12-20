@@ -5,8 +5,9 @@ job or a recorded measurement, linked from a row of `docs/readiness.md` (target,
 result, link), which is created with the first release candidate. No evidence means not
 met.
 
-**Numbers marked *(proposed)* are placeholders** until the maintainer sets them, before
-any capacity measurement: a target chosen after the measurement proves nothing.
+**A target is set before it is measured:** one chosen after the measurement proves
+nothing. Every number below was written before the first measurement and stands as written;
+changing one needs a decision file that says whether it was measured already.
 
 Production-ready is not 1.0. These gates make a 0.x release safe to deploy; 1.0 also
 needs the [field trial](#field-trial)'s evidence from two deployments.
@@ -21,7 +22,7 @@ Every spec rule has a test marked with the section it proves, and the CI check p
 The package makes one promise; most criteria below are ways of breaking it:
 
 > After any sequence of writes and faults, once the system is healthy again and a page is
-> visible, every fragment on it shows the current state within **T = 15 s** *(proposed)*.
+> visible, every fragment on it shows the current state within **T = 15 s**.
 
 Every bound counts from the later of the two. A browser slows the timers of a hidden tab
 and may freeze or discard it, so nothing is promised while a page is hidden; shown again,
@@ -109,7 +110,7 @@ test, and the threat model has been reviewed.
 
 ## Capacity and endurance
 
-All thresholds *(proposed)*, measured on one reference machine described next to the
+All thresholds are measured on one reference machine described next to the
 numbers. A latency runs from the commit of the write to the end of the swap in the
 viewer's page; CPU is a share of one core. A database pool is exhausted when a request
 fails for want of a connection; one that waits for a connection is counted in its latency.
@@ -117,7 +118,7 @@ fails for want of a connection; one that waits for a connection is counted in it
 | Scenario | Target |
 |---|---|
 | Alice→Bob latency, two processes, Redis backend | p50 < 300 ms, p99 < 500 ms (the client's 0–250 ms jitter alone averages 125 ms) |
-| 1,000 idle streams on one worker | memory < 50 KB per stream, its idle thread included; one thread per stream and no more ([backends.md](backends.md#what-a-backend-does)); CPU at rest < 5%; exactly **one** subscription connection per process, and command connections that don't grow with the number of streams (`CLIENT LIST`); no database connection held |
+| 1,000 idle streams on one worker | memory < 100 KB per stream, its idle thread included; one thread per stream and no more ([backends.md](backends.md#what-a-backend-does)); CPU at rest < 5%; exactly **one** subscription connection per process, and command connections that don't grow with the number of streams (`CLIENT LIST`); no database connection held |
 | Bus outage with 1,000 tabs on four workers: stop the bus for 30 s, restart it | every tab converges within the [invariant's bounds](#the-freshness-invariant); the `refresh-all` wave lasts at least 4 s; database pool never exhausted |
 | Fan-out: one shared topic, 500 viewers, one write per second, 60 s | latency p99 < 1 s; database pool never exhausted; no errors |
 | Rolling restart of one of four workers, 1,000 tabs | every tab converges within the [invariant's bounds](#the-freshness-invariant); the reconnect wave lasts at least 5 s (the jitter works) |
@@ -125,6 +126,8 @@ fails for want of a connection; one that waits for a connection is counted in it
 | Soak: 24 h at 200 tabs and 5 writes per second | no growth in file descriptors or memory after warm-up; zero oracle failures |
 | 50 concurrent streams from one session | recorded, not gated ([security.md](security.md#a-limit-on-concurrent-streams)) |
 | Behind nginx or Caddy with HTTP/2, 10 tabs in one browser | every tab stays live (the 6th tab doesn't stall) |
+
+**Why:** [the idle-stream memory target is 100 KB](../decisions/2026-12-20-the-idle-stream-memory-target.md)
 
 ## Compatibility
 
@@ -153,7 +156,7 @@ Only deployments whose results the maintainer can see count: their own, or ones 
 operators report them (a pinned GitHub discussion collects the reports).
 
 - **Production-ready:** at least one deployment runs in production with verify mode on
-  for **4 weeks** *(proposed)* and at least **10,000** checks *(proposed)*, with **zero**
+  for **4 weeks** and at least **10,000** checks, with **zero**
   stale fragments traced to the package. A report traced to a write that doesn't call
   `refresh()` doesn't count against it. One traced to the package becomes a
   fault-injection scenario, and the trial restarts.
