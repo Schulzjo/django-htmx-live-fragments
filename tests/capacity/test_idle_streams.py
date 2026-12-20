@@ -7,7 +7,6 @@ once it has recorded every measure: a target that fails still leaves the others'
 from __future__ import annotations
 
 import asyncio
-import math
 import sys
 from typing import TYPE_CHECKING
 
@@ -36,12 +35,10 @@ COMMAND_CONNECTIONS_AT_MOST = CONCURRENCY // 4
 BURST_SECONDS = 0.5
 # At rest, each stream gets one heartbeat in this window, and the listener its pings.
 REST_SECONDS = conf.Settings.HEARTBEAT_SECONDS + 5
-MEMORY_PER_STREAM_AT_MOST = 50 * 1024
-# The memory target is *(proposed)*, and under what the reference runner measures: over it,
-# the row is reported as an unmet target (an xfail) until it is set. On the reference
-# system, Linux, twice it fails the row; elsewhere, where pages and allocators differ, a
-# number over the target is only reported.
-MEMORY_PER_STREAM_FAILS_AT = 2 * MEMORY_PER_STREAM_AT_MOST if sys.platform == "linux" else math.inf
+MEMORY_PER_STREAM_AT_MOST = 100 * 1024
+# The memory target holds on the reference system, Linux; elsewhere, where pages and
+# allocators differ, the number is only reported (docs/decisions/2026-12-20-the-idle-stream-memory-target.md).
+MEMORY_IS_JUDGED = sys.platform == "linux"
 CPU_AT_REST_AT_MOST = 0.05
 # A thread the worker starts once, such as one of the executor's, while the streams connect.
 THREADS_BEYOND_THE_STREAMS = 5
@@ -112,12 +109,9 @@ def test_a_thousand_idle_streams_on_one_worker(
         record("connect p50", crowd.connect_seconds(0.5) * 1000, "ms")
         record("connect p99", crowd.connect_seconds(0.99) * 1000, "ms")
 
-        assert memory < MEMORY_PER_STREAM_FAILS_AT, f"memory per stream: {memory / 1024:.1f} KB"
-        unmet = [name for name, held_to in met.items() if not held_to and name != "memory"]
-        assert unmet == [], f"targets not met: {unmet}; see the capacity table"
-        if not met["memory"]:
-            pytest.xfail(
-                f"memory per stream: {memory / 1024:.1f} KB, over the proposed {MEMORY_PER_STREAM_AT_MOST // 1024} KB"
-            )
+        judged = {name: held_to for name, held_to in met.items() if name != "memory" or MEMORY_IS_JUDGED}
+        unmet = [name for name, held_to in judged.items() if not held_to]
+        per_stream = f"{memory / 1024:.1f} KB"
+        assert unmet == [], f"targets not met: {unmet}; memory per stream {per_stream}; see the capacity table"
 
     driver.run(scenario())

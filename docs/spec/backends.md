@@ -35,7 +35,7 @@ any process (web, worker, cron)           web worker process (uvicorn), 1 of W
   and a handover needs one more for a moment. Where HTTP/1.1 can't be avoided (uvicorn
   alone, in development), keep to four tabs. Then file descriptors per worker (`ulimit -n`), threads
   per worker (one per open stream: `ulimit -u`, a container's `pids` limit), memory per
-  stream (tens of KB, its thread included), the distinct topics per worker (a listener's
+  stream (about 80 KB, its thread included), the distinct topics per worker (a listener's
   connect takes 12–16 µs a topic, nearly all of it in the client library: 1,000,000 topics
   take 12–16 s, while a new stream on that worker gets a 503 after `CONNECT_TIMEOUT`; and
   when its subscription connection ends, the bus serves no one for about 1 µs a topic,
