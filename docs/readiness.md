@@ -25,13 +25,14 @@ artifacts for 90 days, so the numbers it measured are copied here.
   the SIGTERM and rolling-restart rows). Its `capacity-results` artifact holds every measure.
 - **Nightly:** [run 49372248596](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49372248596),
   the state machine against Redis 7 and 8 with the nightly budget.
+- **Release candidate:** [run 50635690024](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/50635690024),
+  0.1.0rc1 built, published to TestPyPI and installed back from it.
 
 ## Summary
 
 **Production-ready: no.** These criteria are not met, or have no evidence yet:
 
 - [Capacity and endurance](#capacity-and-endurance): Soak: 24 h at 200 tabs and 5 writes per second
-- [Packaging and documentation](#packaging-and-documentation): The wheel installed from TestPyPI
 - [Packaging and documentation](#packaging-and-documentation): The fresh-reader test
 - [Field trial](#field-trial): Production-ready
 
@@ -115,7 +116,7 @@ on the machine described above. The idle-stream memory target was raised from 50
 
 | Criterion | Target | Result | Evidence |
 |---|---|---|---|
-| The wheel installed from TestPyPI | contains the JS asset and `py.typed`, and passes the README quick start unchanged in a fresh project | **No evidence**: the `release-candidate` workflow hasn't run; it needs a trusted publisher on TestPyPI. The same checks pass on the wheel CI builds | [`release-candidate.yml`](../.github/workflows/release-candidate.yml); [`tests/test_quickstart.py::test_ci_s_package_job_runs_the_checks_on_the_built_wheel`](../tests/test_quickstart.py), [CI run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49381164369) |
+| The wheel installed from TestPyPI | contains the JS asset and `py.typed`, and passes the README quick start unchanged in a fresh project | **Met**: the 0.1.0rc1 wheel holds `client.js` and `py.typed`; the copy downloaded back from TestPyPI has the same SHA-256, and the README's quick start, unchanged, serves a live fragment from it in a fresh project | [`release-candidate.yml`](../.github/workflows/release-candidate.yml), [`tests/quickstart.py`](../tests/quickstart.py); [release-candidate run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/50635690024) |
 | The licences of `valkey` and `redis` | MIT at every version the extras allow | **Met**: redis 8.1.0–8.2.1 and valkey 6.2.0, every final release the extras allow, read from PyPI | [`tests/licences.py`](../tests/licences.py), CI's `package` job, [CI run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49381164369) |
 | The fresh-reader test | someone new to the project gets from `pip install` to a live fragment in their own app using only the README, in under 30 minutes | **No evidence**: needs a person; after the release candidate | none yet |
 | Every setting, check, event name and URL in the spec is in the reference docs | the reference names exactly the spec's | **Met**: every name the spec gives is in the reference, and no other | [`tests/test_reference.py::test_every_setting_is_in_the_reference`](../tests/test_reference.py) and the file's other tests; [CI run](https://github.com/Schulzjo/django-htmx-live-fragments/actions/runs/49381164369) |
