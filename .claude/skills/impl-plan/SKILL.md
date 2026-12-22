@@ -27,7 +27,7 @@ follows: Why / After this phase / PRs / Not in this phase / Notes / Done when / 
 - **`.reviews/assumptions.md`:** the scripts under `.reviews/round-*/evidence/` that
   checked the outside behaviour are seeds for the tests that pin it. Name them in the PR
   that writes those tests.
-- **What already exists:** merged PRs (`git log` on `initial-implementation`), the posted
+- **What already exists:** merged PRs (`git log` on the base branch, which AGENTS.md's *How a change is made* names), the posted
   phase issues and their ticked boxes (`gh issue list`). A ticked PR is history: keep it.
 
 ## Revising

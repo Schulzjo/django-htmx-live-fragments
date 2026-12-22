@@ -25,7 +25,7 @@ proposed there, and nothing under `docs/` changes before the maintainer decides.
 2. **Read in full:** the spec sections the block links, the assumptions it names in
    `.reviews/assumptions.md`, and the seed scripts. The seeds already checked parts of the
    question: start from them, and say where the spike goes beyond them.
-3. **What exists now:** the merged code on `initial-implementation`. Where the block's
+3. **What exists now:** the merged code on `main`, the base branch. Where the block's
    *How* plans a stub for something that is merged (a stub server for the wrapper, a fake
    refresh view), use the real one: the test project, `render_fragment`, the refresh view.
 
@@ -34,7 +34,7 @@ proposed there, and nothing under `docs/` changes before the maintainer decides.
 The spike runs in its own worktree, so the main checkout stays free for `/impl-pr`:
 
 ```bash
-git fetch && git worktree add .plans/worktrees/<slug> -b spike/<slug> origin/initial-implementation
+git fetch && git worktree add .plans/worktrees/<slug> -b spike/<slug> origin/main
 cd .plans/worktrees/<slug> && uv sync
 ```
 
@@ -99,7 +99,7 @@ When the maintainer accepts the note, in this session:
 - tick the spike's box in the file, and update the issue from it (`gh issue edit N
   --body-file …` with the output of `python3 .claude/public_text.py issue-body <file>`);
 - if the answer changes the spec, make the spec PR the maintainer agreed to, by AGENTS.md
-  *How a change is made*, on a `docs/` branch from `initial-implementation`, with its
+  *How a change is made*, on a `docs/` branch from `main`, with its
   decision file;
 - `git worktree remove .plans/worktrees/<slug>`; the branch stays, unmerged;
 - once every spike's box is ticked, close the issue (`gh issue close N`);

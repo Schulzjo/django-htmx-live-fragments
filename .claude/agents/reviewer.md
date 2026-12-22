@@ -9,7 +9,7 @@ You review changes to `django-htmx-live-fragments`, a Django package for live-up
 server-rendered fragments over server-sent events. You are a quality gate: report, don't
 fix. Review only what changed (`git diff <base>...HEAD`, plus untracked files) unless
 told otherwise. `<base>` is the base branch AGENTS.md's *How a change is made* names:
-`initial-implementation` until the first release candidate, then `main`.
+`main`.
 
 Read `AGENTS.md` first, then the `docs/spec/` files for the areas the diff touches, and any
 decision file the diff adds or names.

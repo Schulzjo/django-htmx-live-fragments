@@ -39,9 +39,8 @@ uv run mutmut run && uv run mutmut results   # mutants of the modules in [tool.m
 ```
 
 Before handing work back, run, in order: `ruff check --fix`, `ruff check`, `ruff format`,
-`mypy`, and the tests you touched. CI runs on each pull request and each push to `main`,
-not on a merge into `initial-implementation`, so a PR merges there only when it's up to
-date with it. CI runs the full matrix (Python 3.12–3.15 × Django 5.2, 6.0, 6.1), the
+`mypy`, and the tests you touched. CI runs on each pull request and each push to `main`.
+It runs the full matrix (Python 3.12–3.15 × Django 5.2, 6.0, 6.1), the
 browser tests in Chromium, Firefox and WebKit, and as much of the bus tier as the change
 needs. `tests/bus_scope.py` decides, the same way locally and in CI:
 - `full` (about 25 minutes) for anything the bus tests import, the test settings and the
@@ -69,14 +68,10 @@ docs/decisions/              why, one file per decision: <date>-<slug>.md
 
 ## How a change is made
 
-**Until 0.1.0, all work happens on `initial-implementation`**, the repository's default
-branch: PRs target it, and `main` stays at the scaffold until the first release candidate
-fast-forwards it. The spec on that branch is the complete design of 0.1.0, already written;
-a PR edits it only where implementing taught something, or where a work package (below)
-words the change.
-
-**The base branch** is `initial-implementation` until the first release candidate, then
-`main`. The skills and the reviewer say *the base branch* and mean this paragraph.
+**The base branch is `main`**, the repository's default branch: every PR targets it. The
+skills and the reviewer say *the base branch* and mean this paragraph. Until 0.1.0, the
+spec on it is the complete design of 0.1.0, already written; a PR edits it only where
+implementing taught something, or where a work package (below) words the change.
 
 **Work comes in packages.** A work package is one issue, landed as several PRs small enough
 to review in one sitting, planned in `.plans/pkg-<slug>.md` (the phases of the initial
@@ -127,10 +122,9 @@ new, later-dated file that supersedes the old one.
    content, not a phase number. `spike/` branches are never merged. PR titles are
    conventional commits (`feat: …`, `fix: …`, `feat!: …` for a breaking change).
 6. **Commit, push and merge only when the maintainer asks.** Running `/impl-pr` asks it to
-   commit, push and open its PR; merging stays with the maintainer. The one exception is
-   `/impl-pr auto`, started by `.claude/auto-run.sh`: it merges its own PR into
-   `initial-implementation` when the skill's merge gate holds. Only the maintainer merges
-   into `main`, also once `main` is the base branch.
+   commit, push and open its PR; merging stays with the maintainer, also under
+   `/impl-pr auto`, started by `.claude/auto-run.sh`: a PR whose merge gate holds stays
+   open for the maintainer to merge.
 7. **Never post review findings or other generated text as PR comments.** Reviews run
    locally and their findings are fixed on the branch. A finding deliberately left unfixed,
    and a browser check done by hand, are recorded in the PR description's *Notes*.
@@ -147,8 +141,8 @@ current: it posts the issue when the package's first PR starts, and ticks the PR
 since. `.claude/auto-run.sh` runs `/impl-pr auto` PR after PR, each in a background session
 with Remote Control on: it decides what doesn't need the maintainer (listed in
 `.plans/auto/decisions.md`), asks only for a non-negotiable, a public name or a split,
-merges each PR whose gate holds, and stops at the package's end with a digest for the
-maintainer's review. A phase-0 spike is run by `/spike <branch>` in a new session, in a worktree of its
+and stops at the first PR whose gate holds, which waits for the maintainer to merge it,
+or at the package's end with a digest for the maintainer's review. A phase-0 spike is run by `/spike <branch>` in a new session, in a worktree of its
 own, and ends with a note for the maintainer's review. Every skill ends with what the
 maintainer does next, by [`.claude/next-steps.md`](.claude/next-steps.md); `/next` says
 it at any time.
