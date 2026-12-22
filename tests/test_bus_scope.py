@@ -124,7 +124,7 @@ def test_ci_runs_the_bus_job_for_the_scope_s_tier_only() -> None:
     assert "git diff --name-only HEAD^1 HEAD" in changes
     assert "github.event.before" in changes
 
-    # A merge into initial-implementation runs no second CI: the PR's run tested its tree.
+    # A push runs CI only on main, the base branch; a PR's branch is tested by its pull_request run.
     push = re.search(r"^  push:\n(?:\s+#.*\n)*\s+branches: \[(.*)\]$", CI.read_text(encoding="utf-8"), re.MULTILINE)
     assert push, "ci.yml's push trigger names no branches"
     assert push.group(1) == "main"
