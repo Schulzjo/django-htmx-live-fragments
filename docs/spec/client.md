@@ -426,6 +426,33 @@ render.
 
 **Why:** [verify mode](../decisions/2026-11-07-verify-mode.md)
 
+### Boosted links and forms
+
+The wrapper keeps nine attributes from the fragment's content
+([fragments.md](fragments.md#one-render-path)). `hx-boost` is not one of them, so a page's
+`hx-boost` reaches a link inside a fragment and its `hx-target` doesn't, and htmx swaps a
+boosted element without a target into `<body>`: the whole page, layout included.
+
+- **The page's values.** For a boosted link or form inside a fragment, the client finds
+  `hx-target`, `hx-swap` and `hx-select` as htmx would without the wrappers: each from the
+  nearest element that sets it, the link itself included, and none past an ancestor whose
+  `hx-disinherit` names it. `this` is the element that declares it, and a relative
+  selector (`closest …`, `find …`) starts at the link. The request's `HX-Target` header
+  names the same target.
+- **When.** The values are read when the request is made, so a refresh that replaces the
+  link before the response arrives doesn't change where it lands. The page's elements are
+  not modified.
+- **What comes first.** A value htmx takes from elsewhere wins as usual: `HX-Retarget`,
+  `HX-Reswap` and `HX-Reselect` in the response, `htmx.config.responseHandling`, and an
+  explicit target, swap or select given to `htmx.ajax()`.
+- **No match.** If the page's `hx-target` matches nothing, no request is made and
+  `htmx:targetError` fires on the link, as for any link on the page.
+- **Everything else is left to htmx:** elements that aren't boosted, the other six
+  attributes, and every element under `htmx.config.disableInheritance`, where a wrapper
+  stops nothing.
+
+**Why:** [the wrapper is closed to htmx inheritance](../decisions/2026-11-07-the-wrapper-is-closed-to-htmx-inheritance.md)
+
 ## The htmx event order this relies on
 
 Browser facts no server test can see, verified in a browser before the client relies on
@@ -476,6 +503,11 @@ them:
   button inside a fragment, with no attributes of its own, swaps its own `innerHTML` and
   is not aborted by a refresh of the fragment
   ([fragments.md](fragments.md#one-render-path));
+- for a boosted request, `htmx:configRequest`, `htmx:beforeRequest` and `htmx:beforeSwap`
+  carry the same request configuration, with `boosted` true; `detail.target` set in
+  `htmx:beforeRequest`, and `detail.swapOverride` and `detail.selectOverride` set in
+  `htmx:beforeSwap`, decide the swap ([boosted links and
+  forms](#boosted-links-and-forms));
 - `htmx:historyRestore` reaches a listener on `document` for a restore from htmx's
   cache and for one fetched from the server, and the restored elements keep the
   `data-lf-at` they were rendered with. The restored content is in the DOM when the event

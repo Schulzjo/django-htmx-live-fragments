@@ -138,7 +138,9 @@ and the refresh view both call it, and both emit the wrapper:
   refresh to another element, empty it, ask the user to confirm it, or put its URL in the
   address bar. `hx-disinherit` names the same ones, so an `hx-post` button inside the
   fragment doesn't inherit the wrapper's target, swap or sync. Every other attribute is
-  inherited through the wrapper as usual. What this means for markup inside a fragment
+  inherited through the wrapper as usual. A boosted link or form inside the fragment gets
+  the page's target, swap and select back from the client
+  ([client.md](client.md#boosted-links-and-forms)). What this means for markup inside a fragment
   is in [recipes.md](recipes.md#htmx-inside-a-fragment).
 
 - **A refresh stays at its wrapper and swaps at once.** `consume` stops `lf:refresh` at the

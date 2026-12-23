@@ -114,7 +114,7 @@ first paint costs no query per room ([fragments.md](fragments.md#seeding)).
 
 Your own htmx markup works inside a fragment's template, with one difference: some
 attributes, `hx-target` and `hx-swap` among them, are not inherited across a fragment's
-edge ([recipes.md](recipes.md#htmx-inside-a-fragment)).
+edge, except by boosted links and forms ([recipes.md](recipes.md#htmx-inside-a-fragment)).
 
 ```python
 # settings.py — every key has a default
