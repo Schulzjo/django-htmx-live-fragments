@@ -184,7 +184,9 @@ Each rule has a name in bold. Other files cite a rule by its group and name.
     topic is published again ([acceptance.md](acceptance.md#the-freshness-invariant)).
   - A fresh render can look older than the last `id`: where two workers' clocks differ,
     or when a frame arrives while the request is under way, with an id later than the
-    request's start. Its fragments are then refreshed once more than needed.
+    request's start. Its fragments are then refreshed once more than needed. Under
+    `MemoryBackend`, whose ids don't lag, that is the usual case for an app view that
+    publishes and also answers with fragments.
 
   Content the app inserts without htmx (its own `fetch()` and DOM calls) is outside the
   rule, because the client can't see when that request was sent. Such code calls

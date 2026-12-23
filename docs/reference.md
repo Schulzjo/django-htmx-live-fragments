@@ -23,7 +23,7 @@ when the class is defined; one that doesn't is an abstract base
 |---|---|---|
 | `name` | none | the fragment's public ID, used in templates, URLs and the stream; matches `[a-z0-9_]+(\.[a-z0-9_]+)*`, checked when the class is defined |
 | `template` | none | a template name, or on Django 6.0 and later a partial (`"chat/room.html#messages"`); check `django_live_fragments.E001` reports one that doesn't load |
-| `key_type` | `str` | a callable a key must round-trip through (`int`, `uuid.UUID`); a key that doesn't is malformed, a 404, never a 500 ([wire-format.md](spec/wire-format.md#refs-and-keys)) |
+| `key_type` | `str` | a callable a key must round-trip through (`int`, `uuid.UUID`); a key that doesn't is malformed, a 404, never a 500; a missing key isn't checked, and `self.key` is then `None` ([wire-format.md](spec/wire-format.md#refs-and-keys)) |
 | `tag` | `"div"` | the wrapper's element: `"tr"` for a table row, `"li"` for a list item |
 | `allowed()` | required | whether `self.request` may see this fragment and key. Defining a registered fragment without it raises `ImproperlyConfigured`. Look the key up inside what the user may already see ([rule 1](spec/index.md#rules-the-package-cannot-check)) |
 | `refresh_on()` | `[]` | the topics this fragment depends on, a list or tuple of strings |

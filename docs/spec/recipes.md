@@ -121,6 +121,65 @@ The container's template then loops inside its own `<table><tbody>`. Without `ta
 browser moves each `<div>` wrapper out of the table, with no error
 ([fragments.md](fragments.md#livefragment)).
 
+**When the items have buttons, or CSS that expects them side by side,** put the fragment
+inside the item's element, and the buttons next to it:
+
+```django
+{# board/_cards.html — the container's template #}
+<div class="list-group">
+  {% for c in cards %}
+    <div class="list-group-item">
+      {% live_fragment "board.card" key=c.pk card=c %}   {# only what changes #}
+      <button id="card-delete-{{ c.pk }}" hx-get="{% url 'card-delete' c.pk %}"
+              hx-target="#card-dialog">Delete</button>
+    </div>
+  {% endfor %}
+</div>
+```
+
+A refresh of the card then leaves its buttons alone
+([forms and in-progress input](#forms-and-in-progress-input)). The wrapper has no class of
+its own, and here it needs none: CSS such as Bootstrap's list group, which styles the first
+and last child, sees the items and not the wrappers. Only the container re-renders the
+buttons, so a change they show, such as "Pause" turning into "Resume", publishes
+`board_cards`.
+
+**What a stream connect costs.** Each connect builds every card again and runs its
+`allowed()`, and only the template tag seeds, so the `BoardCard` above costs one query per
+card: on every page load, at every rotation and at every membership change. The page's own
+query count doesn't show it, because the stream is a request of its own. For a short list
+that is fine. For a longer one, read what the user may see once per request, and load the
+card only to render it:
+
+```python
+def visible_card_ids(request):
+    if not hasattr(request, "_visible_card_ids"):
+        cards = Card.objects.filter(board__in=boards_for(request.user))
+        request._visible_card_ids = set(cards.values_list("pk", flat=True))
+    return request._visible_card_ids
+
+
+class BoardCard(LiveFragment):
+    ...
+
+    def allowed(self):
+        return self.key is not None and int(self.key) in visible_card_ids(self.request)
+
+    def refresh_on(self):
+        return [card_content(int(self.key))]
+```
+
+A connect then costs the same few queries for any number of cards, because its fragments
+share one request ([stream.md](stream.md#the-stream-view)). It suits users who may see
+hundreds of cards, not hundreds of thousands: a single card's refresh reads the ids too.
+
+**Let the refresh update the list, not the answer to the action.** A view that deletes a
+card and calls `refresh(board_cards(…))` can answer with an empty body. The tab that asked
+fetches the list twice: once for the publish, and once for the catch-up of the handover that
+follows, since the fragment set changed. That is an extra refresh, never a missed one
+([stream.md](stream.md#stream-lifecycle)). Sending the re-rendered list in the answer saves
+neither, and is worth it only where the list must also update while the stream is down.
+
 Use pattern B when item edits are frequent, membership changes rare, and the list well
 inside the limits on the connect path ([stream.md](stream.md#limits-on-the-connect-path)):
 in practice up to about 100 items with integer keys, 50 with UUIDs. A longer
@@ -310,6 +369,10 @@ calls `refresh()`, and the fragment refreshes for everyone, the user who clicked
 A page-level CSRF header (`<body hx-headers='{"X-CSRFToken": "…"}'>`) passes through, so
 such a button needs nothing more.
 
+Such a button is replaced with the rest of the fragment, at a moment the user doesn't
+choose. Give it an `id`, or place it next to the fragment
+([forms and in-progress input](#forms-and-in-progress-input)).
+
 **One limit: htmx's `response-targets` extension.** `hx-ext` passes through, and the
 extension's `hx-target-*` attributes (`hx-target-error`, `hx-target-404`, `hx-target-5*`)
 are not among the nine. Where the extension is active and such an attribute sits on an
@@ -323,12 +386,45 @@ an element around a fragment.
 
 ## Forms and in-progress input
 
-The same rule, with no data-only fix: a refresh replaces a half-filled form and erases
-what the user typed. So:
+The same rule, with no data-only fix: a refresh replaces whatever the user has typed,
+opened, focused or half clicked inside the fragment. **Keep inside a fragment what the
+server changes, and next to it what the user works with.**
+
+The refresh needn't come from someone else. The user's own action publishes too, and when it
+adds or removes a fragment, the new stream catches up on the last seconds and refreshes
+again. So what a user opens right after their own click is the most likely to be lost.
+
+**Forms.** A refresh erases what the user typed. So:
 
 - don't put a form the user is editing inside a live fragment;
 - if a fragment must contain one, mark each input `hx-preserve` (with an `id`) and accept
   that the input then never shows server changes;
 - or render the editable part outside the fragment and make only the read-only part live.
+
+**Anything the user opens:** a delete confirmation, expanded details, a menu, an inline
+editor. A refresh renders the fragment as the server knows it, which is closed. Open it in a
+slot next to the fragment:
+
+```django
+<div id="card-dialog"></div>
+{% live_fragment "board.live_cards" key=board.pk %}
+
+{# in the list, inside the fragment #}
+<button id="card-delete-{{ c.pk }}" hx-get="{% url 'card-delete' c.pk %}"
+        hx-target="#card-dialog">Delete</button>
+```
+
+The confirmation's own form targets the slot too. Its view deletes the card and answers with
+an empty body, which closes the confirmation, and the publish updates the list.
+
+**Links and buttons.** Two things happen to one that a refresh replaces:
+
+- **It loses the keyboard focus,** which falls back to `<body>`, so a keyboard user starts
+  again at the top of the page. With an `id` that is unique on the page and the same in
+  every render (`id="card-archive-{{ card.pk }}"`), htmx gives the focus back to the new
+  element. Give one to every link and button inside a fragment.
+- **It loses a click in progress.** When the refresh lands between press and release, the
+  browser sends no click, and an `id` doesn't help. Place a control that matters next to the
+  fragment ([pattern B](#pattern-b-a-live-container-with-live-items) shows the layout).
 
 A morph swap would keep focus, scroll and input state; it is a possible later extension.

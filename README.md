@@ -123,9 +123,11 @@ def post_message(room, author, text):
 
 Every browser showing room 2's messages now updates.
 
-**Run it under an ASGI server.** In development, `uvicorn mysite.asgi:application --reload`,
-with static files served through `staticfiles_urlpatterns()`, since uvicorn serves none; in
-production, as [the deployment docs](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/deployment.md)
+**Run it under an ASGI server.** In development,
+`uvicorn mysite.asgi:application --reload --timeout-graceful-shutdown 1` (without the timeout,
+a reload waits until every open tab is closed), with static files served through
+`staticfiles_urlpatterns()`, since uvicorn serves none; in production, as
+[the deployment docs](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/deployment.md)
 show. `runserver` is WSGI unless `daphne` is installed and listed first in
 `INSTALLED_APPS`, and under WSGI the stream raises `ImproperlyConfigured`.
 
@@ -134,6 +136,11 @@ show. `runserver` is WSGI unless `daphne` is installed and listed first in
 but their open stream goes on telling them *when* it changes, never what, until it
 rotates: up to 1,090 s at the default
 ([threat model](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/threat-model.md#a-revoked-user)).
+
+**A refresh replaces everything inside the fragment**, so keep what the user works with next
+to it: a form, an open delete confirmation, a menu. The user's own click triggers a refresh
+too. Links and buttons inside a fragment need an `id`, or a refresh drops the keyboard focus.
+See [forms and in-progress input](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/spec/recipes.md#forms-and-in-progress-input).
 
 **Your own htmx inside a fragment** works as anywhere else, with one difference: nine
 attributes, among them `hx-target`, `hx-swap` and `hx-confirm`, are not inherited across a
@@ -178,14 +185,15 @@ wrong exactly where it matters — aggregates, permissions, joins.
   proxy
 - Templates rendered with the request (`render(request, …)`)
 - For more than one process: Valkey or Redis, one bus per project, with no eviction and
-  no cluster mode
+  no cluster mode. `[redis]` needs redis-py 8.1 or later; with an older one, install
+  `[valkey]`, which works with a Redis server too
 
 ## Documentation
 
 - [Reference](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/reference.md):
   every name, setting, check, URL and event
 - [Deployment](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/deployment.md):
-  the requirements, and uvicorn, nginx and Caddy configurations
+  the requirements, and uvicorn, Gunicorn, nginx and Caddy configurations
 - [Threat model](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/threat-model.md):
   what an attacker can and can't do
 - [Alternatives](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/alternatives.md):

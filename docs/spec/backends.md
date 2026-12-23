@@ -162,7 +162,10 @@ deployment docs state them as requirements:
 ## `PubSubBackend` and its client libraries
 
 - **Extras:** `pip install django-htmx-live-fragments[valkey]` installs `valkey`, and
-  `[redis]` installs `redis`. The docs lead with Valkey.
+  `[redis]` installs `redis`. The docs lead with Valkey. Their minimums, `valkey` 6.2 and
+  `redis` 8.1, are the oldest versions CI tests. A project pinned to an older `redis`
+  installs `[valkey]`: it works with a Redis server and a `redis://` URL, and the two
+  libraries can be installed side by side.
 - **Picking the client:** `client_library` is `None` by default, which picks `valkey` if
   it's installed, else `redis`. To force one while both are installed, point `BACKEND` at
   a one-line subclass that sets `client_library = "valkey"` or `"redis"`. The backend
