@@ -1,0 +1,3 @@
+<span class="card">{{ card.title }}</span>
+<button id="card-inside-{{ card.pk }}" hx-get="{% url 'card-delete' card.pk %}" hx-target="#card-dialog">Delete</button>
+<button class="without-id" hx-get="{% url 'card-delete' card.pk %}" hx-target="#card-dialog">Delete</button>

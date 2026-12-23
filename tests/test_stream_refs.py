@@ -181,6 +181,32 @@ def since() -> str:
     return f"since={now_ms()}"
 
 
+# ---- the request ----
+
+
+@pytest.mark.asyncio
+@pytest.mark.spec(VIEW)
+async def test_the_fragments_of_one_connect_share_its_request() -> None:
+    """A lookup one fragment keeps on the request is there for the next, and not for the
+    fragments of another connect."""
+    seen: list[Any] = []
+
+    def record(self: LiveFragment) -> bool:
+        seen.append(self.request)
+        return True
+
+    define("refs.first", allowed=record)
+    define("refs.second", allowed=record)
+
+    await read(f"f=refs.first:1&f=refs.second&f=refs.first:2&{since()}", count=1)
+    await read(f"f=refs.first:1&{since()}", count=1)
+
+    first, *others, next_connect = seen
+    assert len(others) == 2  # noqa: PLR2004
+    assert all(request is first for request in others)
+    assert next_connect is not first
+
+
 # ---- skipped refs ----
 
 

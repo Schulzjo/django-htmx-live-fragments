@@ -15,6 +15,8 @@ from typing import cast
 
 import pytest
 from django.core.handlers.asgi import ASGIHandler
+from django.http import HttpRequest
+from django.template import engines
 from django.test import AsyncRequestFactory
 from django.test import RequestFactory
 from django.test import override_settings
@@ -253,6 +255,36 @@ def test_the_template_is_rendered_with_the_request(rf: RequestFactory) -> None:
     assert 'name="csrfmiddlewaretoken"' in token
     assert anonymous == "True"
     assert request_path == "/somewhere/"
+
+
+# The requests `record_processor` ran for.
+processed: list[HttpRequest] = []
+
+
+def record_processor(request: HttpRequest) -> dict[str, object]:
+    processed.append(request)
+    return {}
+
+
+@pytest.mark.spec(ONE_RENDER_PATH)
+def test_context_processors_run_once_per_fragment_and_once_for_the_page(rf: RequestFactory) -> None:
+    define()
+    processed.clear()
+    request = rf.get("/")
+    options = {
+        "context_processors": [f"{__name__}.record_processor"],
+        "loaders": [("django.template.loaders.locmem.Loader", PROBE_TEMPLATES)],
+    }
+    templates = [{"BACKEND": "django.template.backends.django.DjangoTemplates", "OPTIONS": options}]
+
+    with override_settings(TEMPLATES=templates):
+        page = engines["django"].from_string(
+            "{% load live_fragments %}{% for n in keys %}{% live_fragment 'probe.fragment' key=n %}{% endfor %}"
+        )
+        html = page.render({"keys": range(4)}, request)
+
+    assert html.count("<p>hello</p>") == 4  # noqa: PLR2004
+    assert processed == [request] * 5
 
 
 @pytest.mark.spec(ONE_RENDER_PATH)

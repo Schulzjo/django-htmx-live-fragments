@@ -2,5 +2,6 @@
 {% block title %}Boards{% endblock %}
 {% block head %}{% live_fragments_js verify=verify %}{% endblock %}
 {% block body %}
+<div id="card-dialog"></div>
 {% for board in boards %}<section class="board">{% live_fragment container key=board.pk board=board %}</section>{% endfor %}
 {% endblock %}

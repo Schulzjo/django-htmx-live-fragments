@@ -1,0 +1,10 @@
+{% load live_fragments %}<div class="list-group">
+  {% for c in cards %}
+    <div class="list-group-item">
+      {% live_fragment "board.panel_card" key=c.pk card=c %}
+      <button id="card-delete-{{ c.pk }}" hx-get="{% url 'card-delete' c.pk %}" hx-target="#card-dialog">Delete</button>
+      <button id="card-delete-within-{{ c.pk }}" hx-get="{% url 'card-delete' c.pk %}" hx-target="#within-{{ key }}">Delete</button>
+    </div>
+  {% endfor %}
+</div>
+<div id="within-{{ key }}"></div>

@@ -386,3 +386,48 @@ def test_a_lists_refresh_ignores_the_pages_query_string(alice: User, lists: Any,
 
     assert shown(first_paint) == ["d", "f"]
     assert refreshed(alice, key, "?status=done&page=1&p=1&view=all") == ["d", "f"]
+
+
+@pytest.mark.spec(PATTERN_B)
+@pytest.mark.django_db
+@pytest.mark.parametrize("cards", [1, 5])
+def test_the_ids_read_once_per_request_check_any_number_of_cards(
+    alice: User,
+    rf: RequestFactory,
+    django_assert_num_queries: Callable[..., AbstractContextManager[object]],
+    cards: int,
+) -> None:
+    """What a connect runs for each card, on the one request its fragments share
+    (stream.md#the-stream-view): one query in all, where `board.card` takes one per card."""
+    from tests.project.board.fragments import BoardCard
+    from tests.project.board.fragments import PanelCard
+    from tests.project.board.topics import card_content
+
+    todo, private = board("todo"), board("private")
+    todo.members.add(alice)
+    mine = [card(todo, f"card {n}").pk for n in range(cards)]
+    hidden = card(private, "hidden").pk
+
+    def topics(cls: Any) -> list[str]:
+        request = rf.get("/")
+        request.user = alice
+        built = [cls(request, str(pk)) for pk in [*mine, hidden]]
+        return [topic for fragment in built if fragment.allowed() for topic in fragment.refresh_on()]
+
+    with django_assert_num_queries(1):
+        assert topics(PanelCard) == [card_content(pk) for pk in mine]
+    with django_assert_num_queries(cards + 1):
+        assert topics(BoardCard) == [card_content(pk) for pk in mine]
+
+
+@pytest.mark.spec(PATTERN_B)
+@pytest.mark.django_db
+def test_a_panel_card_without_its_key_or_of_another_user_is_a_403(alice: User, client: Client) -> None:
+    todo, private = board("todo"), board("private")
+    todo.members.add(alice)
+    mine, hidden = card(todo, "mine").pk, card(private, "hidden").pk
+    client.force_login(alice)
+
+    answers = [client.get(f"/_live/f/board.panel_card/{key}").status_code for key in (f"{mine}/", f"{hidden}/", "")]
+
+    assert answers == [HTTPStatus.OK, HTTPStatus.FORBIDDEN, HTTPStatus.FORBIDDEN]

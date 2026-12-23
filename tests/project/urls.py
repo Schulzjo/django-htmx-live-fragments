@@ -28,6 +28,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("cards/<int:pk>/edit/", board.edit_card),
     path("cards/<int:pk>/delete/", board.delete_card),
     path("cards/<int:pk>/move/", board.move_card),
+    path("cards/<int:pk>/confirm-delete/", board.confirm_delete, name="card-delete"),
     path("live/", views.live_page),
     path("notes/", views.create_note),
     path("notes/<int:pk>/burst/", views.burst_note),
