@@ -265,12 +265,18 @@ def test_nginx_refuses_a_stream_past_the_per_ip_limit(proxied: Worker, context: 
 
 
 @pytest.mark.spec(SHUTDOWN)
-def test_the_uvicorn_command_is_accepted_and_closes_streams_when_it_stops() -> None:
-    (block,) = [block for block in blocks("bash") if block.startswith("uvicorn ")]
-    command = shlex.split(block, comments=True)
+def test_the_uvicorn_commands_are_accepted_and_close_streams_when_they_stop() -> None:
+    """The production command, and the development one, whose reload is a stop too."""
+    production, development = [
+        uvicorn_cli.make_context("uvicorn", shlex.split(block, comments=True)[1:]).params
+        for block in blocks("bash")
+        if block.startswith("uvicorn ")
+    ]
 
-    context = uvicorn_cli.make_context("uvicorn", command[1:])
-
-    assert context.params["app"].endswith(":application")
+    assert production["app"].endswith(":application")
+    assert not production["reload"]
     # The workers behind the proxies stop within the same grace (serve.py).
-    assert context.params["timeout_graceful_shutdown"] == serve.GRACEFUL_SHUTDOWN_SECONDS
+    assert production["timeout_graceful_shutdown"] == serve.GRACEFUL_SHUTDOWN_SECONDS
+    assert development["app"] == production["app"]
+    assert development["reload"]
+    assert development["timeout_graceful_shutdown"] == 1
