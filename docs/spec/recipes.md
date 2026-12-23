@@ -163,7 +163,7 @@ class BoardCard(LiveFragment):
     ...
 
     def allowed(self):
-        return self.key is not None and int(self.key) in visible_card_ids(self.request)
+        return int(self.key) in visible_card_ids(self.request)
 
     def refresh_on(self):
         return [card_content(int(self.key))]

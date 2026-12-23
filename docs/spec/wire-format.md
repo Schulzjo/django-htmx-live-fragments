@@ -17,10 +17,14 @@
   `007`, `1_000` and an upper-case UUID.
 - A key that fails either check is **malformed**: the tag raises, the refresh view answers
   404, and the stream skips the ref.
-- **The package doesn't know whether a fragment expects a key**, so a ref that omits or
-  adds one is not malformed, and `allowed()` decides. A ref or refresh URL without a key
-  builds the instance with `self.key = None`, and `key_type` is not consulted. One with
-  a key reaches a fragment that takes none as `self.key`, which it ignores.
+- **A fragment that sets `key_type` is keyed**, and a missing key is malformed for it like a
+  key of the wrong type: in a ref, a refresh URL or the tag. It sets `key_type` when its
+  class or a base of it below `LiveFragment` assigns one, `str` included. `key_type` is not
+  called for a missing key.
+- For a fragment that sets none, the package doesn't know whether it expects a key, so
+  `allowed()` decides. A ref or refresh URL without a key builds the instance with
+  `self.key = None`, and one with a key reaches a fragment that takes none as `self.key`,
+  which it ignores.
 - A ref's refresh URL is `/_live/f/<name>/` or `/_live/f/<name>/<key>/`, under wherever
   the project includes `django_live_fragments.urls`.
 

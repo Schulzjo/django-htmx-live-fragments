@@ -183,9 +183,10 @@ add more than two ships as a separate package, as a WebSocket transport would.
    found; never `Model.objects.get(pk=self.key)` followed by a separate check. Set
    `key_type` to the primary key's type, so a key of the wrong type never reaches the
    lookup: the package can't tell that a fragment needs it until a forged key makes the
-   lookup raise. A forged ref can also leave the key out, so `self.key` may be `None`
-   ([wire-format.md](wire-format.md#refs-and-keys)): the scoped lookup then finds
-   nothing, while code that parses the key itself (`int(self.key)`) raises.
+   lookup raise. A forged ref can also leave the key out. That is refused for a fragment
+   that sets `key_type`; in one that doesn't, `self.key` is then `None`
+   ([wire-format.md](wire-format.md#refs-and-keys)): the scoped lookup finds nothing, while
+   code that parses the key itself raises.
 2. **`allowed()`, `refresh_on()` and `context()` read state only through `self`**, sharing
    lookups with `cached_property`. Each may run in a different request.
 3. **Every write that should be visible calls `refresh()`**, from the code that makes the
@@ -269,7 +270,7 @@ Why each step is this way, in the order it runs:
 | Page render | the wrapper names a fragment and its key, never its topics | [the wire carries refs](../decisions/2026-11-07-the-wire-carries-refs.md) |
 | Page render | nothing renders unless `allowed()`, which every fragment must define | [`allowed()` is required](../decisions/2026-11-07-allowed-is-required.md) |
 | Page render | the class is found by name in a registry it joined by being defined | [register by subclassing](../decisions/2026-11-07-register-by-subclassing.md) |
-| Page render | a key must parse as the fragment's `key_type`, or it is malformed | [a keyed fragment declares its key type](../decisions/2026-11-07-a-keyed-fragment-declares-its-key-type.md) |
+| Page render | a key must parse as the fragment's `key_type`, or it is malformed; so is a missing one, once the fragment sets `key_type` | [a keyed fragment declares its key type](../decisions/2026-11-07-a-keyed-fragment-declares-its-key-type.md) |
 | Page render | the wrapper sets its own htmx attributes and keeps them from its content | [the wrapper is closed to htmx inheritance](../decisions/2026-11-07-the-wrapper-is-closed-to-htmx-inheritance.md) |
 | Page render | the wrapper is a `<div>` unless the fragment names another element | [a fragment declares its wrapper's tag](../decisions/2026-11-07-a-fragment-declares-its-wrapper-tag.md) |
 | Stream connect | one server-sent-events stream per page | [SSE only](../decisions/2026-11-07-sse-only.md) |
