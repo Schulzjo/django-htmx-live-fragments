@@ -138,7 +138,8 @@ rotates: up to 1,090 s at the default
 **Your own htmx inside a fragment** works as anywhere else, with one difference: nine
 attributes, among them `hx-target`, `hx-swap` and `hx-confirm`, are not inherited across a
 fragment's edge. A button inside a fragment doesn't pick up `hx-target` from your
-`<body>`; set it on the button. See
+`<body>`; set it on the button. Links and forms boosted by `hx-boost` do follow the page's
+`hx-target`, `hx-swap` and `hx-select`. See
 [htmx inside a fragment](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/spec/recipes.md#htmx-inside-a-fragment).
 
 ## How it works

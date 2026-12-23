@@ -275,7 +275,15 @@ both directions:
   extension is the exception (below).
 - **An element inside a fragment doesn't see the page's values either.** It takes htmx's
   defaults (swap its own `innerHTML`, no confirmation, no URL change) unless it sets the
-  attribute itself, or an element between it and the fragment's edge does.
+  attribute itself, or an element between it and the fragment's edge does. Boosted links
+  and forms are the exception (next).
+- **A boosted link or form inside a fragment lands where the page's others do.** It
+  navigates the page, so it takes `hx-target`, `hx-swap` and `hx-select` from the page as
+  if the fragment's edge weren't there: with `<body hx-boost="true" hx-target="#main">`, a
+  plain link swaps `#main`, inside a fragment or not. The client does this
+  ([client.md](client.md#boosted-links-and-forms)). The other six still stop at the edge:
+  if your layout sets `hx-select-oob` or `hx-push-url` for its links, repeat it on the
+  links inside a fragment.
 
 ```django
 {# board/_card.html, inside a page whose <body> sets hx-target="#main" #}
