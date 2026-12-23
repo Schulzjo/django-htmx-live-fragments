@@ -18,6 +18,10 @@ refreshes they trigger.
   (`SessionMiddleware` saves a modified session, and every session under
   `SESSION_SAVE_EVERY_REQUEST`), which Django would keep until the stream ends. So an
   open stream holds none.
+- **Every instance of one connect gets the same `request` object**, so fragments can share
+  a lookup by keeping it there
+  ([recipes.md](recipes.md#pattern-b-a-live-container-with-live-items), "what a stream
+  connect costs").
 - It serves anonymous users and is marked `login_not_required`, so Django's
   `LoginRequiredMiddleware` doesn't redirect it. Whether a fragment is visible is
   `allowed()`'s decision, never the stream's.

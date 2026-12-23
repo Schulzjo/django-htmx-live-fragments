@@ -19,11 +19,18 @@
   mistake, which the message shows.
 - `refresh_on()` defaults to `[]`, `context()` to `{}`. The package calls `refresh_on()`,
   `context()` and `version()` only on an instance whose `allowed()` returned true, so
-  they may rely on what `allowed()` loaded.
+  they may rely on what `allowed()` loaded. A stream connect calls `allowed()` for every
+  fragment on the page, none of them seeded, so in a list keep it to a light check
+  ([recipes.md](recipes.md#pattern-b-a-live-container-with-live-items), "what a stream
+  connect costs").
 - `key_type` is a callable, `str` by default; a fragment keyed by an integer or UUID
   primary key sets `key_type = int` or `uuid.UUID`. A key the fragment can't accept is
   malformed ([wire-format.md](wire-format.md#refs-and-keys)), so a forged key of the wrong
   type gets a 404 instead of making the lookup raise. `self.key` stays a `str`.
+  `key_type` says nothing about a *missing* key: `/_live/f/<name>/` exists for a keyed
+  fragment too, and there `self.key` is `None`. The scoped lookup finds nothing for it;
+  code that converts the key itself (`uuid.UUID(self.key)`) checks for `None` first, or it
+  answers with a 500 ([wire-format.md](wire-format.md#refs-and-keys)).
 - `tag` is the wrapper's element name, `"div"` by default. A fragment that is a table row
   or a list item sets `tag = "tr"` or `"li"`, and its template holds the wrapper's
   children (the `<td>`s). It must match `[a-z][a-z0-9-]*`; otherwise defining the class
@@ -52,7 +59,8 @@ Tag arguments other than `key` are set on the instance before `allowed()` runs:
   `self.card` comes from the view's batch query, and on a refresh the property runs its
   own scoped lookup.
 - Only the tag seeds. The refresh view and the stream build instances from `request` and
-  `key` alone.
+  `key` alone, so a page whose fragments are all seeded still runs their lookups at every
+  stream connect. In a test of a list's query count, count the connect as well as the page.
 - **The seeded object must come from a query already scoped to the user.** The tag can't
   check this; it is [rule 1](index.md#rules-the-package-cannot-check) in another form.
 
@@ -154,6 +162,10 @@ and the refresh view both call it, and both emit the wrapper:
 - The template is rendered with the request, so context processors run (`csrf_token`,
   `user`). Its context is `context()` plus `fragment` (the instance) and `key`; on a clash,
   `context()` wins.
+- **Context processors run once per fragment**, and once for the page itself: 51 times on
+  the first paint of a page with 50 fragments. Seeding doesn't change that. One that
+  queries the database should return a lazy value (`SimpleLazyObject`, or a function the
+  template calls), so that only a template that uses it pays.
 - An unkeyed fragment has no `data-lf-key`, and its `hx-get` is `/_live/f/<name>/`.
 - `data-lf-version` carries `version()`, and is omitted when it is `None`. `version()` is
   called before the template renders: a write between the two leaves the version older

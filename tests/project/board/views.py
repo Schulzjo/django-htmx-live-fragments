@@ -9,6 +9,7 @@ from django.http import HttpRequest
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.shortcuts import render
+from django.views.decorators.http import require_http_methods
 from django.views.decorators.http import require_POST
 
 from tests.project.board import services
@@ -16,8 +17,9 @@ from tests.project.board.models import Board
 from tests.project.board.models import Card
 from tests.project.board.models import boards_for
 
-# Each layout's container fragment: pattern A, pattern B, and pattern B as table rows.
-CONTAINERS = {"a": "board.cards", "b": "board.live_cards", "rows": "board.card_table"}
+# Each layout's container fragment: pattern A, pattern B, pattern B as table rows, and
+# pattern B with each item's button next to its fragment.
+CONTAINERS = {"a": "board.cards", "b": "board.live_cards", "rows": "board.card_table", "panel": "board.card_panel"}
 
 
 def boards_page(request: HttpRequest) -> HttpResponse:
@@ -76,3 +78,14 @@ def move_card(request: HttpRequest, pk: int) -> HttpResponse:
     card = _card(request, pk)
     services.move_card(card, get_object_or_404(boards_for(request.user), pk=int(request.POST["board"])))
     return HttpResponse("moved")
+
+
+@require_http_methods(["GET", "POST"])
+def confirm_delete(request: HttpRequest, pk: int) -> HttpResponse:
+    """The delete confirmation for a slot next to the list, and its form's target: a delete
+    answers with an empty body, which closes it (docs/spec/recipes.md#forms-and-in-progress-input)."""
+    card = _card(request, pk)
+    if request.method == "GET":
+        return render(request, "board/_delete_card.html", {"card": card})
+    services.delete_card(card)
+    return HttpResponse()

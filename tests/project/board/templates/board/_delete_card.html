@@ -1,0 +1,3 @@
+<form class="confirm" data-card="{{ card.pk }}" hx-post="{% url 'card-delete' card.pk %}" hx-target="#card-dialog">
+  <button>Really delete {{ card.title }}</button>
+</form>

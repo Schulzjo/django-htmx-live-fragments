@@ -1,9 +1,9 @@
 # Deploying
 
 What a deployment of `django-htmx-live-fragments` needs, and configurations for uvicorn,
-nginx and Caddy. CI runs the nginx and Caddy configurations below, byte for byte, in front
-of uvicorn, with ten tabs of one browser kept live behind each. Every requirement here
-breaks a refresh or catch-up *silently* when it doesn't hold: no error, just a fragment
+Gunicorn, nginx and Caddy. CI runs the nginx and Caddy configurations below, byte for byte,
+in front of uvicorn, with ten tabs of one browser kept live behind each. Every requirement
+here breaks a refresh or catch-up *silently* when it doesn't hold: no error, just a fragment
 that stays stale.
 
 ## Requirements
@@ -14,7 +14,8 @@ The package is ASGI only: under WSGI the stream view raises `ImproperlyConfigure
 open tab holds one stream, which ends only when the browser leaves or the stream rotates.
 A worker that waits for its open requests to finish before it stops waits until it is
 killed, so the server must close them after a grace period: uvicorn's
-`--timeout-graceful-shutdown` ([below](#uvicorn)). The browsers then reconnect, spread over
+`--timeout-graceful-shutdown` ([below](#uvicorn)), which Gunicorn's uvicorn worker has to be
+given in code ([below](#gunicorn)). The browsers then reconnect, spread over
 the stream's `retry:` range, to the workers still running, and catch up on what they missed
 ([stream.md](spec/stream.md#stream-lifecycle)).
 
@@ -110,6 +111,53 @@ publish only to the streams of the process that made it, and the deploy check
 `manage.py check --deploy` warns while it is configured. uvicorn serves no static files:
 serve `STATIC_ROOT` from the proxy, or with WhiteNoise, as for any Django project. Without
 it, the client script 404s and no fragment on the page is live.
+
+**Always set `--timeout-graceful-shutdown`.** uvicorn up to 0.44 stops without it; from 0.45
+on it waits for every open tab, so an upgrade of uvicorn alone can make each deploy hang.
+Keep it shorter than what the platform allows before it kills the process: `docker stop`
+waits 10 s.
+
+**In development too:** `--reload` restarts the server the same way, so without the timeout
+a changed file isn't picked up until every tab is closed:
+
+```bash
+uvicorn mysite.asgi:application --reload --timeout-graceful-shutdown 1
+```
+
+## Gunicorn
+
+Gunicorn runs uvicorn through the `uvicorn-worker` package, whose worker doesn't pass a
+graceful timeout on, and Gunicorn has no option for it. With a tab open, the worker then
+stops only when Gunicorn kills it, after its `--graceful-timeout` (30 s by default), or when
+the platform kills both before that. Set the timeout in a subclass:
+
+```python
+# mysite/uvicorn_worker.py
+from uvicorn_worker import UvicornWorker
+
+
+class StreamingUvicornWorker(UvicornWorker):
+    CONFIG_KWARGS = {**UvicornWorker.CONFIG_KWARGS, "timeout_graceful_shutdown": 5}
+```
+
+```bash
+gunicorn mysite.asgi:application -k mysite.uvicorn_worker.StreamingUvicornWorker --workers 4
+```
+
+Keep it below `--graceful-timeout` as well as below the platform's limit. What the uvicorn
+section says about `PubSubBackend` and static files holds here too.
+
+## Log lines that are not failures
+
+- **`Cancel 3 running task(s), timeout graceful shutdown exceeded`**, an `ERROR` from uvicorn
+  whenever it stops with tabs open: the timeout closing their streams, as it should.
+  Chromium's console shows `ERR_INCOMPLETE_CHUNKED_ENCODING` for each, and the browser
+  reconnects by itself.
+- **`CancelledError exception in shielded future`**, with a traceback, on Python 3.14: someone
+  left a page while its stream was connecting. Python logs it when the project has a
+  middleware that isn't async-capable; with only async-capable middleware
+  ([Django's docs](https://docs.djangoproject.com/en/stable/topics/http/middleware/#asynchronous-support))
+  the line doesn't appear.
 
 ## nginx
 

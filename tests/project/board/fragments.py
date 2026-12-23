@@ -139,3 +139,34 @@ class CardRow(BoardCard):
     name = "board.card_row"
     template = "board/_card_row.html"
     tag = "tr"
+
+
+def visible_card_ids(request: Any) -> set[int]:
+    """The cards the user may see, read once per request, as the recipe writes it
+    (docs/spec/recipes.md#pattern-b-a-live-container-with-live-items)."""
+    if not hasattr(request, "_visible_card_ids"):
+        cards = Card.objects.filter(board__in=boards_for(request.user))
+        request._visible_card_ids = set(cards.values_list("pk", flat=True))  # noqa: SLF001
+    found: set[int] = request._visible_card_ids  # noqa: SLF001
+    return found
+
+
+class PanelCard(BoardCard):
+    """What changes in a card whose buttons sit next to it. A connect checks it against the
+    ids read once for the request, and loads no card."""
+
+    name = "board.panel_card"
+    template = "board/_panel_card.html"
+
+    def allowed(self) -> bool:
+        return self.key is not None and int(self.key) in visible_card_ids(self.request)
+
+    def refresh_on(self) -> list[str]:
+        return [card_content(int(self.key))]  # type: ignore[arg-type]
+
+
+class CardPanel(LiveCards):
+    """Pattern B with each fragment inside its item's element, the item's button next to it."""
+
+    name = "board.card_panel"
+    template = "board/_card_panel.html"

@@ -2,7 +2,9 @@
 edits and moves cards, and Bob's page of two boards follows, in each layout the recipe
 writes: pattern A (`board.cards`, the cards plain markup), pattern B (`board.live_cards`, a
 container of `board.card`), and pattern B as table rows (`board.card_table` of
-`board.card_row`, whose wrapper is the `<tr>`).
+`board.card_row`, whose wrapper is the `<tr>`). A fourth, `panel` (`board.card_panel` of
+`board.panel_card`), puts each card's button next to its fragment: there Bob is using the
+page while it refreshes (docs/spec/recipes.md#forms-and-in-progress-input).
 
 Alice writes through the server from her own cookie jar, with the board's services; Bob's
 page runs verify mode under the oracle, which every test ends with: a list or a card left
@@ -38,11 +40,13 @@ if TYPE_CHECKING:
 LIVE_LISTS = "recipes.md#live-lists"
 PATTERN_A = "recipes.md#pattern-a-the-list-is-one-fragment"
 PATTERN_B = "recipes.md#pattern-b-a-live-container-with-live-items"
+IN_PROGRESS = "recipes.md#forms-and-in-progress-input"
 # Each layout's container and, in pattern B, its item.
 LAYOUTS = {
     "a": ("board.cards", None),
     "b": ("board.live_cards", "board.card"),
     "rows": ("board.card_table", "board.card_row"),
+    "panel": ("board.card_panel", "board.panel_card"),
 }
 # Long enough after the last change for a catch-up frame or a handover's debounce to show.
 QUIET_MS = 500
@@ -74,6 +78,8 @@ QUIET = """(quiet) => {
   return !!last && last.opened !== null && lf.openStreams() === 1
     && lf.requests.every((r) => r.ended !== null) && lf.sinceChange() >= quiet;
 }"""
+# What has the focus: its `id`, or its tag's name without one.
+FOCUSED = "document.activeElement.id || document.activeElement.tagName"
 # Whether the newest open stream's URL names `ref`.
 SUBSCRIBED = """(ref) => {
   const open = lf.streams.filter((s) => s.opened !== null && s.closed === null && s.refused === null);
@@ -313,4 +319,97 @@ def test_a_card_another_user_reorders_moves_within_its_board(lists: Lists) -> No
     lists.edit(reordered, "two, reordered")
     lists.until_shows(lists.first, ["two, reordered", "one"])
     assert lists.titles(lists.second) == ["three"]
+    lists.check()
+
+
+panel = pytest.mark.parametrize("layout", ["panel"])
+
+
+@pytest.mark.spec(IN_PROGRESS)
+@panel
+def test_a_confirmation_next_to_the_list_outlives_the_users_own_delete(lists: Lists) -> None:
+    """Bob deletes a card and at once asks to delete the next: his first delete refreshes the
+    list, twice, under the open confirmation."""
+    one, two = lists.add(lists.first, "one", 10), lists.add(lists.first, "two", 20)
+    lists.open()
+    page = lists.page
+    container = f"/_live/f/{lists.container}/{lists.first}/"
+    before = lists.sent().get(container, 0)
+
+    page.locator(f"#card-delete-{one}").click()
+    page.locator(f"#card-dialog .confirm[data-card='{one}'] button").click()
+    page.locator(".confirm").wait_for(state="detached")
+    page.locator(f"#card-delete-{two}").click()
+    page.locator(f"#card-dialog .confirm[data-card='{two}']").wait_for()
+
+    lists.until_shows(lists.first, ["two"])
+    assert lists.sent()[container] - before == 2  # noqa: PLR2004
+    assert page.locator(f"#card-dialog .confirm[data-card='{two}']").count() == 1
+    lists.check()
+
+
+@pytest.mark.spec(IN_PROGRESS)
+@panel
+def test_a_confirmation_inside_the_list_is_closed_by_a_refresh(lists: Lists) -> None:
+    one = lists.add(lists.first, "one", 10)
+    lists.open()
+    lists.page.locator(f"#card-delete-within-{one}").click()
+    lists.page.locator(f"#within-{lists.first} .confirm").wait_for()
+
+    lists.add(lists.first, "two", 20)
+
+    lists.until_shows(lists.first, ["one", "two"])
+    assert lists.page.locator(".confirm").count() == 0
+    lists.check()
+
+
+@pytest.mark.spec(IN_PROGRESS)
+@panel
+def test_an_id_keeps_the_focus_through_a_refresh(lists: Lists) -> None:
+    one = lists.add(lists.first, "one", 10)
+    lists.open()
+    page = lists.page
+
+    # Inside the card's fragment, through a refresh of the card and one of the list around it.
+    page.locator(f"#card-inside-{one}").focus()
+    lists.edit(one, "one, edited")
+    lists.until_shows(lists.first, ["one, edited"])
+    assert page.evaluate(FOCUSED) == f"card-inside-{one}"
+    lists.add(lists.first, "two", 20)
+    lists.until_shows(lists.first, ["one, edited", "two"])
+    assert page.evaluate(FOCUSED) == f"card-inside-{one}"
+
+    page.locator(".without-id").first.focus()
+    assert page.evaluate(FOCUSED) == "BUTTON"
+    lists.edit(one, "one, again")
+    lists.until_shows(lists.first, ["one, again", "two"])
+    assert page.evaluate(FOCUSED) == "BODY"
+    lists.check()
+
+
+@pytest.mark.spec(PATTERN_B)
+@pytest.mark.spec(IN_PROGRESS)
+@panel
+@pytest.mark.parametrize(("button", "arrives"), [("card-delete", True), ("card-inside", False)])
+def test_a_click_during_a_cards_refresh_arrives_only_next_to_the_fragment(
+    lists: Lists, button: str, *, arrives: bool
+) -> None:
+    one = lists.add(lists.first, "one", 10)
+    lists.open()
+    page = lists.page
+    # The same length, so that no button moves from under the mouse.
+    box = page.locator(f"#{button}-{one}").bounding_box()
+    assert box is not None
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+
+    lists.edit(one, "eno")
+    lists.until_shows(lists.first, ["eno"])
+    page.mouse.up()
+
+    if arrives:
+        page.locator("#card-dialog .confirm").wait_for()
+    else:
+        page.wait_for_timeout(QUIET_MS)
+        assert page.locator(".confirm").count() == 0
     lists.check()
