@@ -85,16 +85,18 @@ def define(
     *,
     allowed: Callable[[Any], bool] = lambda _: True,
     refresh_on: Callable[[Any], object] | None = None,
-    key_type: Callable[[str], object] = str,
+    key_type: Callable[[str], object] | None = None,
 ) -> None:
-    """Register a fragment named `name`, whose `refresh_on()` returns `topics` unless given."""
-    attributes = {
+    """Register a fragment named `name`, whose `refresh_on()` returns `topics` unless given. It is
+    keyed, so that a ref without a key is malformed, only if `key_type` is given."""
+    attributes: dict[str, object] = {
         "name": name,
         "template": "unused.html",
-        "key_type": staticmethod(key_type),
         "allowed": allowed,
         "refresh_on": refresh_on or (lambda _: topics),
     }
+    if key_type is not None:
+        attributes["key_type"] = staticmethod(key_type)
     type(name.replace(".", "_"), (LiveFragment,), attributes)
 
 
@@ -213,7 +215,10 @@ async def test_the_fragments_of_one_connect_share_its_request() -> None:
 SKIPPED = [
     pytest.param("refs.unknown", id="unknown name"),
     pytest.param("Refs.Alpha", id="name not in the name format"),
+    # Keyed or not: an empty key is malformed, not missing.
     pytest.param("refs.int:", id="empty key"),
+    pytest.param("refs.alpha:", id="empty key of an unkeyed fragment"),
+    pytest.param("refs.int", id="missing key"),
     pytest.param("refs.int:1:2", id="key with a colon"),
     pytest.param("refs.int:abc", id="key key_type rejects"),
     pytest.param("refs.int:007", id="key that doesn't round-trip"),
@@ -654,15 +659,13 @@ async def test_keyed_idor(
     bobs = f"{name}:{key_of(rooms['bobs'], by)}"
     alices = f"{name}:{key_of(rooms['alices'], by)}"
     another_users_key = await as_alice.get(f"/_live/f/{name}/{key_of(rooms['bobs'], by)}/")
-    key_left_out = await as_alice.get(f"/_live/f/{name}/")
     own = await as_alice.get(f"/_live/f/{name}/{key_of(rooms['alices'], by)}/")
-    frames = await read(f"f={bobs}&f={name}&f={alices}&{since()}", client=as_alice)
+    frames = await read(f"f={bobs}&f={alices}&{since()}", client=as_alice)
 
     assert another_users_key.status_code == HTTPStatus.FORBIDDEN
-    assert key_left_out.status_code == HTTPStatus.FORBIDDEN
     assert own.status_code == HTTPStatus.OK
-    assert warning_of(frames[1]) == {"skipped_refs": [bobs, name]}
-    assert refs_of(frames[2]) == sorted([bobs, name])
+    assert warning_of(frames[1]) == {"skipped_refs": [bobs]}
+    assert refs_of(frames[2]) == [bobs]
     assert errors(caplog) == []
 
 
@@ -673,10 +676,11 @@ def _room_7_and_1000(alice: User) -> Room:
     return Room.objects.get(pk=7)
 
 
-def _render_tag(name: str, key: str, user: User) -> str:
+def _render_tag(name: str, key: str | None, user: User) -> str:
     request = RequestFactory().get("/")
     request.user = user
-    template = engines["django"].from_string("{% load live_fragments %}{% live_fragment name key=key %}")
+    tag = "{% live_fragment name %}" if key is None else "{% live_fragment name key=key %}"
+    template = engines["django"].from_string("{% load live_fragments %}" + tag)
     return template.render({"name": name, "key": key}, request)
 
 
@@ -712,6 +716,40 @@ async def test_key_type(
     assert fetched.headers.get("LF-Response") == "1"
     assert warning_of(frames[1]) == {"skipped_refs": [ref]}
     assert refs_of(frames[2]) == [ref]
+    assert errors(caplog) == []
+
+
+@pytest.mark.spec(REFS_AND_KEYS)
+@pytest.mark.required("key type")
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("project_fragments")
+@pytest.mark.parametrize("name", ["testapp.room", "testapp.room_by_uuid"])
+@pytest.mark.asyncio
+async def test_key_type_without_a_key(
+    rooms: dict[str, Any], as_alice: AsyncClient, caplog: pytest.LogCaptureFixture, name: str
+) -> None:
+    fetched = await as_alice.get(f"/_live/f/{name}/")
+    frames = await read(f"f={name}&{since()}", client=as_alice)
+    with pytest.raises(TemplateSyntaxError, match=re.escape(repr(name))):
+        await sync_to_async(_render_tag)(name, None, rooms["alice"])
+
+    assert fetched.status_code == HTTPStatus.NOT_FOUND
+    assert fetched.headers.get("LF-Response") == "1"
+    assert warning_of(frames[1]) == {"skipped_refs": [name]}
+    assert refs_of(frames[2]) == [name]
+    assert errors(caplog) == []
+
+
+@pytest.mark.spec(REFS_AND_KEYS)
+@pytest.mark.spec(ATTACKS)
+@pytest.mark.asyncio
+async def test_a_missing_key_is_skipped_before_any_fragment_code(caplog: pytest.LogCaptureFixture) -> None:
+    # Each of these raises once it runs, which would name the ref in `failed_refs` and log an ERROR.
+    define("refs.keyed_raises", allowed=_raise, key_type=str)
+    refs = ["refs.keyed_raises", "refs.key_type_raises"]
+    frames = await read("&".join(f"f={ref}" for ref in refs) + f"&{since()}")
+
+    assert warning_of(frames[1]) == {"skipped_refs": refs}
     assert errors(caplog) == []
 
 

@@ -30,7 +30,7 @@ from django_live_fragments.backends import get_backend
 from django_live_fragments.backends.base import CLOSED
 from django_live_fragments.backends.base import REFRESH_ALL
 from django_live_fragments.fragments import fragment_class
-from django_live_fragments.fragments import key_is_well_formed
+from django_live_fragments.fragments import ref_is_well_formed
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -229,15 +229,12 @@ def _type_of(value: object) -> str:
 
 
 def _build(request: HttpRequest, ref: str) -> LiveFragment | None:
-    """The fragment `ref` names, or `None` for an unknown name or a malformed key."""
-    name, colon, key = ref.partition(":")
+    """The fragment `ref` names, or `None` for an unknown name or a malformed or missing key."""
+    name, colon, after_colon = ref.partition(":")
+    # `name:` has an empty key, which is malformed for every fragment, not missing.
+    key = after_colon if colon else None
     cls = fragment_class(name)
-    if cls is None:
-        return None
-    if not colon:
-        return cls(request)
-    # `name:` has an empty key, which is malformed, not missing.
-    if not key_is_well_formed(cls, key):
+    if cls is None or not ref_is_well_formed(cls, key):
         return None
     return cls(request, key)
 

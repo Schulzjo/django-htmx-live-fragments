@@ -159,7 +159,7 @@ class PanelCard(BoardCard):
     template = "board/_panel_card.html"
 
     def allowed(self) -> bool:
-        return self.key is not None and int(self.key) in visible_card_ids(self.request)
+        return int(self.key) in visible_card_ids(self.request)  # type: ignore[arg-type]
 
     def refresh_on(self) -> list[str]:
         return [card_content(int(self.key))]  # type: ignore[arg-type]

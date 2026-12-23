@@ -9,6 +9,7 @@ import logging
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import ClassVar
 from typing import cast
 
 import pytest
@@ -22,6 +23,7 @@ from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Iterator
 
     from django.http.response import HttpResponseBase
@@ -165,16 +167,51 @@ def test_a_key_of_the_wrong_type_is_a_404_without_an_error(
 @pytest.mark.spec(ATTACKS)
 @pytest.mark.spec(REFS_AND_KEYS)
 @pytest.mark.parametrize("name", ["testapp.room", "testapp.room_by_uuid"])
-def test_a_keyed_url_without_its_key_is_a_marked_403(
+def test_a_keyed_url_without_its_key_is_a_marked_404(
     as_alice: Client, alices_room: Room, caplog: pytest.LogCaptureFixture, name: str
 ) -> None:
     as_alice.raise_request_exception = False
 
     response = as_alice.get(f"/_live/f/{name}/")
 
-    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert is_marked(response)
     assert errors(caplog) == []
+
+
+@pytest.mark.spec(ATTACKS)
+@pytest.mark.spec(REFS_AND_KEYS)
+def test_a_missing_key_runs_none_of_the_fragments_code(registry: None) -> None:
+    ran: list[str] = []
+
+    def record_key_type(key: str) -> str:
+        ran.append("key_type")
+        return key
+
+    class Recording(fragments.LiveFragment):
+        name = "probe.recording"
+        template = "testapp/_note.html"
+
+        key_type: ClassVar[Callable[[str], object]] = staticmethod(record_key_type)
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            ran.append("__init__")
+            super().__init__(*args, **kwargs)
+
+        def allowed(self) -> bool:
+            ran.append("allowed")
+            return False
+
+    without_key = Client().get("/_live/f/probe.recording/")
+    ran_without_key = list(ran)
+    with_key = Client().get("/_live/f/probe.recording/k/")
+
+    assert without_key.status_code == HTTPStatus.NOT_FOUND
+    assert is_marked(without_key)
+    assert ran_without_key == []
+    # The same fragment does run, and record, for a key.
+    assert with_key.status_code == HTTPStatus.FORBIDDEN
+    assert ran == ["key_type", "__init__", "allowed"]
 
 
 @pytest.mark.spec(ATTACKS)
@@ -262,12 +299,17 @@ def test_every_answer_is_never_cached(as_alice: Client, alices_room: Room, bobs_
 
 
 @pytest.mark.spec(TRUST_MODEL)
-def test_the_key_comes_only_from_the_path(as_alice: Client, alices_room: Room) -> None:
-    response = as_alice.get(
-        "/_live/f/testapp.room/", {"key": alices_room.pk}, headers={"Last-Event-ID": str(alices_room.pk)}
-    )
+@pytest.mark.parametrize("path_key", ["missing", "bobs"])
+def test_the_key_comes_only_from_the_path(as_alice: Client, alices_room: Room, bobs_room: Room, path_key: str) -> None:
+    # Alice's own key, from anywhere else, would answer 200.
+    url, expected = {
+        "missing": ("/_live/f/testapp.room/", HTTPStatus.NOT_FOUND),
+        "bobs": (by_pk(bobs_room), HTTPStatus.FORBIDDEN),
+    }[path_key]
 
-    assert response.status_code == HTTPStatus.FORBIDDEN
+    response = as_alice.get(url, {"key": alices_room.pk}, headers={"Last-Event-ID": str(alices_room.pk)})
+
+    assert response.status_code == expected
 
 
 @pytest.mark.spec(TRUST_MODEL)

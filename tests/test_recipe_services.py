@@ -422,7 +422,7 @@ def test_the_ids_read_once_per_request_check_any_number_of_cards(
 
 @pytest.mark.spec(PATTERN_B)
 @pytest.mark.django_db
-def test_a_panel_card_without_its_key_or_of_another_user_is_a_403(alice: User, client: Client) -> None:
+def test_a_panel_card_of_another_user_is_a_403_and_without_its_key_a_404(alice: User, client: Client) -> None:
     todo, private = board("todo"), board("private")
     todo.members.add(alice)
     mine, hidden = card(todo, "mine").pk, card(private, "hidden").pk
@@ -430,4 +430,4 @@ def test_a_panel_card_without_its_key_or_of_another_user_is_a_403(alice: User, c
 
     answers = [client.get(f"/_live/f/board.panel_card/{key}").status_code for key in (f"{mine}/", f"{hidden}/", "")]
 
-    assert answers == [HTTPStatus.OK, HTTPStatus.FORBIDDEN, HTTPStatus.FORBIDDEN]
+    assert answers == [HTTPStatus.OK, HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND]

@@ -41,9 +41,7 @@ class NoteFragment(LiveFragment):
 
     @cached_property
     def note(self) -> Note | None:
-        if self.key is None:
-            return None
-        return Note.objects.filter(pk=self.key).first()
+        return Note.objects.filter(pk=self.key).first()  # type: ignore[misc]
 
 
 class NoteForm(NoteFragment):
@@ -102,7 +100,6 @@ class RoomFragment(RoomBase):
 
     @cached_property
     def room(self) -> Room | None:
-        # A key that is None finds nothing, like another user's key.
         return rooms_for(self.request.user).filter(pk=self.key).first()  # type: ignore[misc]
 
 
@@ -189,9 +186,7 @@ class ProbeFragment(LiveFragment):
 
     def refresh_on(self) -> list[str]:
         # What `POST /probes/<topic>/publish/` publishes.
-        if self.key is None:
-            return []
-        return [probe_topic(probes.plan(self.key).topic or self.key)]
+        return [probe_topic(probes.plan(self.key).topic or self.key)]  # type: ignore[arg-type]
 
     def version(self) -> str | None:
         # What `POST /probes/<key>/version/` set: a write that publishes nothing.

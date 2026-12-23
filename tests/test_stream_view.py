@@ -83,7 +83,6 @@ class Probe(LiveFragment):
     """Records each call the stream makes into it; defined by the `fragments` fixture."""
 
     template = "unused.html"
-    key_type: ClassVar[Callable[[str], object]] = staticmethod(_record_key_type)
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -98,8 +97,13 @@ class Probe(LiveFragment):
         return [TOPIC_X]
 
 
-def define(name: str, topics: list[str], *, allowed: bool = True, key_type: type = str) -> None:
-    """Register a fragment named `name`, refreshed by `topics`, which `allowed()` answers alike for all."""
+class KeyedProbe(Probe):
+    key_type: ClassVar[Callable[[str], object]] = staticmethod(_record_key_type)
+
+
+def define(name: str, topics: list[str], *, allowed: bool = True, key_type: type | None = None) -> None:
+    """Register a fragment named `name`, refreshed by `topics`, which `allowed()` answers alike for all.
+    It is keyed, so that a ref without a key is malformed, only if `key_type` is given."""
 
     def allowed_(self: LiveFragment) -> bool:
         return allowed
@@ -107,13 +111,14 @@ def define(name: str, topics: list[str], *, allowed: bool = True, key_type: type
     def refresh_on(self: LiveFragment) -> list[str]:
         return topics
 
-    attributes = {
+    attributes: dict[str, object] = {
         "name": name,
         "template": "unused.html",
-        "key_type": key_type,
         "allowed": allowed_,
         "refresh_on": refresh_on,
     }
+    if key_type is not None:
+        attributes["key_type"] = key_type
     type(name.replace(".", "_"), (LiveFragment,), attributes)
 
 
@@ -125,6 +130,7 @@ def fragments(registry: None) -> Iterator[None]:
     define("stream.watcher", [TOPIC_X, TOPIC_Y])
     define("stream.denied", [TOPIC_X, TOPIC_Y], allowed=False)
     type("StreamProbe", (Probe,), {"name": "stream.probe"})
+    type("StreamKeyedProbe", (KeyedProbe,), {"name": "stream.keyed_probe"})
     probed.clear()
     yield
     probed.clear()
@@ -284,7 +290,7 @@ def count_sync_calls(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 @pytest.mark.spec(VIEW)
 @pytest.mark.asyncio
 async def test_refs_are_resolved_in_one_sync_call_off_the_loop(count_sync_calls: list[int]) -> None:
-    reader = await connect(f"f=stream.probe&f=stream.probe:k1&since={now_ms()}")
+    reader = await connect(f"f=stream.probe&f=stream.keyed_probe:k1&since={now_ms()}")
     # Counted before the body starts, whose first step is a sync call of its own.
     before_the_body = list(count_sync_calls)
     await reader.close()
@@ -333,8 +339,11 @@ async def test_a_ref_without_a_key_builds_with_key_none() -> None:
     reader = await connect(f"f=stream.probe&since={now_ms()}")
     await reader.close()
 
-    assert ("__init__", None) in [(method, key) for method, key, _, _ in probed]
-    assert "key_type" not in [method for method, _, _, _ in probed]
+    assert [(method, key) for method, key, _, _ in probed] == [
+        ("__init__", None),
+        ("allowed", None),
+        ("refresh_on", None),
+    ]
 
 
 @pytest.mark.spec(VIEW)
