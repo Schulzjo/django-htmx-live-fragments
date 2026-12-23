@@ -286,6 +286,86 @@
     true,
   );
 
+  // A boosted link or form inside a fragment navigates the page: it takes the page's target,
+  // swap and select, which the wrapper keeps from it (docs/spec/client.md#boosted-links-and-forms).
+  // Per request configuration, which its events share: read when the request is made.
+  const boosted = new WeakMap();
+  const attribute = (el, name) => el.getAttribute(name) || el.getAttribute(`data-${name}`);
+
+  // The value htmx would find for `name` without the wrappers, and the element that sets it;
+  // null when it finds none, or finds it without passing a wrapper.
+  function pageValue(el, name) {
+    let passed = false;
+    for (let from = el; from !== null; from = from.parentElement) {
+      if (from.matches(WRAPPER)) {
+        passed = true;
+        continue;
+      }
+      const closed = from === el ? null : attribute(from, "hx-disinherit");
+      if (closed && (closed === "*" || closed.split(" ").includes(name))) return null;
+      const value = attribute(from, name);
+      if (value) return passed && value !== "unset" ? { value, from } : null;
+    }
+    return null;
+  }
+
+  // htmx's own selector lookup (`closest …`, `find …`), which it hands only to an extension.
+  function lookUp(el, selector) {
+    let found = null;
+    const name = "live-fragments-lookup";
+    htmx.defineExtension(name, { init: (api) => (found = api.querySelectorExt(el, selector)) });
+    htmx.removeExtension(name);
+    return found instanceof Element ? found : null;
+  }
+
+  document.addEventListener(
+    "htmx:configRequest",
+    (event) => {
+      const request = event.detail;
+      // Under `disableInheritance` a wrapper stops nothing, and htmx has found every value.
+      if (!request.boosted || htmx.config.disableInheritance) return;
+      const el = request.elt;
+      // htmx falls back to `<body>`: any other target is the link's own, or `htmx.ajax()`'s.
+      const page = request.target === document.body ? pageValue(el, "hx-target") : null;
+      let target = null;
+      if (page !== null) {
+        target = page.value === "this" ? page.from : lookUp(el, page.value);
+        if (target === null) {
+          event.preventDefault();
+          htmx.trigger(el, "htmx:targetError", { error: "htmx:targetError", target: page.value });
+          return;
+        }
+        request.target = target;
+        request.headers["HX-Target"] = target.getAttribute("id");
+      }
+      boosted.set(request, {
+        target,
+        swap: pageValue(el, "hx-swap")?.value,
+        select: pageValue(el, "hx-select")?.value,
+      });
+    },
+    true,
+  );
+  document.addEventListener(
+    "htmx:beforeRequest",
+    (event) => {
+      const target = boosted.get(event.detail.requestConfig)?.target;
+      if (target) event.detail.target = target;
+    },
+    true,
+  );
+  // A header or `htmx.config.responseHandling` has set its override by now, and wins.
+  document.addEventListener(
+    "htmx:beforeSwap",
+    (event) => {
+      const page = boosted.get(event.detail.requestConfig);
+      if (page === undefined) return;
+      event.detail.swapOverride ??= page.swap;
+      event.detail.selectOverride ??= page.select;
+    },
+    true,
+  );
+
   // A refused stream's reopen comes after a random 1 to 10 s, doubled per consecutive refusal up to 60 s.
   const REOPEN_FIRST = [1000, 10_000];
   const REOPEN_CAP = 60_000;
