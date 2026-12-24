@@ -21,7 +21,7 @@ from django.views.decorators.cache import never_cache
 
 from django_live_fragments import stream
 from django_live_fragments.fragments import fragment_class
-from django_live_fragments.fragments import key_is_well_formed
+from django_live_fragments.fragments import ref_is_well_formed
 from django_live_fragments.rendering import render_fragment
 
 if TYPE_CHECKING:
@@ -40,7 +40,7 @@ def refresh_view(request: HttpRequest, name: str, key: str | None = None) -> Htt
     """
     # The name and the key are checked before any of the fragment's code runs.
     cls = fragment_class(name)
-    if cls is None or (key is not None and not key_is_well_formed(cls, key)):
+    if cls is None or not ref_is_well_formed(cls, key):
         return _marked(HttpResponse(status=HTTPStatus.NOT_FOUND))
     fragment = cls(request, key)
     if not fragment.allowed():

@@ -18,7 +18,7 @@ from django.views.decorators.http import require_POST
 from django_live_fragments import conf
 from django_live_fragments.backends import get_backend
 from django_live_fragments.fragments import fragment_class
-from django_live_fragments.fragments import key_is_well_formed
+from django_live_fragments.fragments import ref_is_well_formed
 from tests import echarts
 from tests.project.testapp import services
 from tests.project.testapp.models import Note
@@ -61,12 +61,13 @@ def versions(request: HttpRequest) -> JsonResponse:
     found: dict[str, str | None] = {}
     gone: dict[str, int] = {}
     for ref in request.GET.getlist("f"):
-        name, colon, key = ref.partition(":")
+        name, colon, after_colon = ref.partition(":")
+        key = after_colon if colon else None
         cls = fragment_class(name)
-        if cls is None or (colon and not key_is_well_formed(cls, key)):
+        if cls is None or not ref_is_well_formed(cls, key):
             gone[ref] = HTTPStatus.NOT_FOUND
             continue
-        fragment = cls(request, key if colon else None)
+        fragment = cls(request, key)
         if not fragment.allowed():
             gone[ref] = HTTPStatus.FORBIDDEN
             continue

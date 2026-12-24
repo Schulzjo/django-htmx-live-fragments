@@ -112,11 +112,15 @@ A key, or a whole ref, made up to reach another object or to break something.
   with `/` (or `%2F`), or an empty one, never reaches the view: Django's URL resolver
   answers an unmarked 404
   (`test_a_key_the_url_pattern_cant_match_is_djangos_unmarked_404`).
-- **A missing key** makes `self.key` `None`, which the scoped lookup doesn't find: 403
-  (`test_a_keyed_url_without_its_key_is_a_marked_403`). A fragment that parses the key
-  itself (`int(self.key)`) raises instead: a 500 and an `ERROR` line per request, which
-  the package can't prevent; so does a `key_type` that raises anything but `ValueError`,
-  `TypeError` or `ValidationError` (`test_any_other_exception_from_key_type_propagates`).
+- **A missing key** is malformed for a fragment that sets `key_type`: a marked 404 from the
+  view, skipped by the stream, with none of the fragment's code run
+  (`test_a_keyed_url_without_its_key_is_a_marked_404`,
+  `test_a_missing_key_is_skipped_before_any_fragment_code`). In a fragment that sets none,
+  `self.key` is `None`, which the scoped lookup doesn't find: 403.
+- **What the package can't prevent** is a 500 and an `ERROR` line per request from the
+  fragment's own code: a fragment without `key_type` that parses its key (`int(self.key)`),
+  or a `key_type` that raises anything but `ValueError`, `TypeError` or `ValidationError`
+  (`test_any_other_exception_from_key_type_propagates`).
 - **Injection:** a key reaches HTML or a URL only after it matched `[A-Za-z0-9_-]{1,64}`. A
   ref the stream names back is JSON in one `data:` line, so a line break in it starts no
   frame and no field (`test_a_crafted_ref_adds_no_frame_and_no_field`).

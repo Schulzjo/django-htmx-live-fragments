@@ -340,13 +340,13 @@ def test_a_tag_of_words_raises_when_the_class_is_defined() -> None:
 @pytest.mark.spec(REFS_AND_KEYS)
 @pytest.mark.parametrize("key", ["2", "a", "a-b_C", "Z" * 64, "-", "_"])
 def test_a_key_in_the_format_is_well_formed(key: str) -> None:
-    assert fragments.key_is_well_formed(define(), key)
+    assert fragments.ref_is_well_formed(define(), key)
 
 
 @pytest.mark.spec(REFS_AND_KEYS)
 @pytest.mark.parametrize("key", ["", "Z" * 65, "a:b", "a/b", "a.b", "a b", "2\n", "é", "٣", "a%2Fb"])
 def test_a_key_outside_the_format_is_malformed(key: str) -> None:
-    assert not fragments.key_is_well_formed(define(), key)
+    assert not fragments.ref_is_well_formed(define(), key)
 
 
 UUID = "3f2b1c9e-8d4a-4f6b-9c2e-1a2b3c4d5e6f"
@@ -356,7 +356,7 @@ UUID = "3f2b1c9e-8d4a-4f6b-9c2e-1a2b3c4d5e6f"
 @pytest.mark.spec(REFS_AND_KEYS)
 @pytest.mark.parametrize(("key_type", "key"), [(int, "2"), (int, "-1"), (int, "9" * 64), (uuid.UUID, UUID)])
 def test_a_key_that_round_trips_through_key_type_is_well_formed(key_type: Any, key: str) -> None:
-    assert fragments.key_is_well_formed(define(key_type=key_type), key)
+    assert fragments.ref_is_well_formed(define(key_type=key_type), key)
 
 
 @pytest.mark.spec(LIVE_FRAGMENT)
@@ -374,7 +374,7 @@ def test_a_key_that_round_trips_through_key_type_is_well_formed(key_type: Any, k
     ],
 )
 def test_a_key_that_doesnt_round_trip_through_key_type_is_malformed(key_type: Any, key: str) -> None:
-    assert not fragments.key_is_well_formed(define(key_type=key_type), key)
+    assert not fragments.ref_is_well_formed(define(key_type=key_type), key)
 
 
 def _raising(exception: Exception) -> Any:
@@ -388,14 +388,60 @@ def _raising(exception: Exception) -> Any:
 @pytest.mark.spec(REFS_AND_KEYS)
 @pytest.mark.parametrize("exception", [ValueError("no"), TypeError("no"), ValidationError("no")])
 def test_value_type_and_validation_errors_make_a_key_malformed(exception: Exception) -> None:
-    assert not fragments.key_is_well_formed(define(key_type=_raising(exception)), "2")
+    assert not fragments.ref_is_well_formed(define(key_type=_raising(exception)), "2")
 
 
 @pytest.mark.spec(REFS_AND_KEYS)
 @pytest.mark.parametrize("exception", [RuntimeError("bug"), LookupError("bug"), ZeroDivisionError()])
 def test_any_other_exception_from_key_type_propagates(exception: Exception) -> None:
     with pytest.raises(type(exception)):
-        fragments.key_is_well_formed(define(key_type=_raising(exception)), "2")
+        fragments.ref_is_well_formed(define(key_type=_raising(exception)), "2")
+
+
+@pytest.mark.spec(REFS_AND_KEYS)
+def test_a_fragment_that_sets_no_key_type_is_well_formed_without_a_key() -> None:
+    assert fragments.ref_is_well_formed(define(), None)
+
+
+@pytest.mark.spec(LIVE_FRAGMENT)
+@pytest.mark.spec(REFS_AND_KEYS)
+@pytest.mark.parametrize("key_type", [int, uuid.UUID, str])
+def test_a_missing_key_is_malformed_for_a_fragment_that_sets_key_type(key_type: Any) -> None:
+    assert not fragments.ref_is_well_formed(define(key_type=key_type), None)
+
+
+@pytest.mark.spec(REFS_AND_KEYS)
+def test_a_missing_key_is_malformed_when_a_base_sets_key_type() -> None:
+    class Base(fragments.LiveFragment):
+        key_type = str
+
+        def allowed(self) -> bool:
+            return True
+
+    class Middle(Base):
+        pass
+
+    class Keyed(Middle):
+        name = "probe.inherits"
+        template = "probe.html"
+
+    assert not fragments.ref_is_well_formed(Keyed, None)
+    assert fragments.ref_is_well_formed(Keyed, "a")
+
+
+@pytest.mark.spec(REFS_AND_KEYS)
+def test_a_mixin_that_sets_key_type_counts() -> None:
+    class ByText:
+        key_type = str
+
+    class Keyed(ByText, fragments.LiveFragment):
+        name = "probe.mixed"
+        template = "probe.html"
+
+        def allowed(self) -> bool:
+            return True
+
+    assert not fragments.ref_is_well_formed(Keyed, None)
 
 
 def parse_lower(key: str) -> str:
@@ -408,15 +454,15 @@ def parse_lower(key: str) -> str:
 def test_a_plain_function_as_key_type() -> None:
     cls = define(key_type=parse_lower)
 
-    assert fragments.key_is_well_formed(cls, "abc")
-    assert not fragments.key_is_well_formed(cls, "aBc")
+    assert fragments.ref_is_well_formed(cls, "abc")
+    assert not fragments.ref_is_well_formed(cls, "aBc")
 
 
 @pytest.mark.spec(LIVE_FRAGMENT)
 def test_self_key_stays_a_str(request_: Any) -> None:
     cls = define(key_type=int)
 
-    assert fragments.key_is_well_formed(cls, "2")
+    assert fragments.ref_is_well_formed(cls, "2")
     key = cls(request_, "2").key
     assert key == "2"
     assert type(key) is str

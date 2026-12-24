@@ -208,6 +208,25 @@ def test_a_malformed_key_raises_at_render(rf: RequestFactory, source: str) -> No
 @pytest.mark.spec(TAGS)
 @pytest.mark.spec(REFS_AND_KEYS)
 @pytest.mark.usefixtures("probes")
+def test_a_keyed_fragment_without_its_key_raises_at_render(rf: RequestFactory) -> None:
+    class Keyed(LiveFragment):
+        name = "probe.keyed"
+        template = "probe.html"
+        key_type = str
+
+        def allowed(self) -> bool:
+            return True
+
+    template = load('{% live_fragment "probe.keyed" %}')
+
+    with pytest.raises(TemplateSyntaxError, match=r"'probe\.keyed' sets key_type, so it needs key="):
+        template.render({}, rf.get("/"))
+    assert 'data-lf-key="2"' in render('{% live_fragment "probe.keyed" key="2" %}', request=rf.get("/"))
+
+
+@pytest.mark.spec(TAGS)
+@pytest.mark.spec(REFS_AND_KEYS)
+@pytest.mark.usefixtures("probes")
 @pytest.mark.parametrize(("value", "key"), [(0, "0"), ("Ab-C", "Ab-C")])
 def test_the_key_is_str_of_the_value_never_normalised(rf: RequestFactory, value: object, key: str) -> None:
     rendered = render('{% live_fragment "probe.fragment" key=pk %}', {"pk": value}, rf.get("/"))

@@ -27,10 +27,11 @@
   primary key sets `key_type = int` or `uuid.UUID`. A key the fragment can't accept is
   malformed ([wire-format.md](wire-format.md#refs-and-keys)), so a forged key of the wrong
   type gets a 404 instead of making the lookup raise. `self.key` stays a `str`.
-  `key_type` says nothing about a *missing* key: `/_live/f/<name>/` exists for a keyed
-  fragment too, and there `self.key` is `None`. The scoped lookup finds nothing for it;
-  code that converts the key itself (`uuid.UUID(self.key)`) checks for `None` first, or it
-  answers with a 500 ([wire-format.md](wire-format.md#refs-and-keys)).
+  Setting `key_type` also makes the key required: a missing one is malformed too, so
+  `self.key` is never `None` in such a fragment, and with `key_type = uuid.UUID`,
+  `uuid.UUID(self.key)` can't raise. A fragment keyed by text sets `key_type = str`. One class can't serve both `x`
+  and `x:7` while it sets `key_type`: write two, or leave `key_type` out and check
+  `self.key` in `allowed()`.
 - `tag` is the wrapper's element name, `"div"` by default. A fragment that is a table row
   or a list item sets `tag = "tr"` or `"li"`, and its template holds the wrapper's
   children (the `<td>`s). It must match `[a-z][a-z0-9-]*`; otherwise defining the class
@@ -103,7 +104,8 @@ never when the template is loaded, for:
 - an unknown name;
 - a malformed key ([wire-format.md](wire-format.md#refs-and-keys)), so no key that can't
   survive a URL path segment or the ref separator, or that the fragment couldn't accept
-  back, reaches the page.
+  back, reaches the page;
+- no `key` for a fragment that sets `key_type`, with a message naming the fragment.
 
 **`{% live_fragments_js %}`** renders the client's `defer` script tag,
 `live_fragments/client.js` through `{% static %}`, once, in the base template's `<head>`.
@@ -201,7 +203,7 @@ a status only when it is there:
 |---|---|
 | 200 + wrapper, marked | `allowed()` is true |
 | 403, marked | `allowed()` is false: no permission, or the keyed object is gone from the user's scope |
-| 404, marked | unknown name, or a malformed key ([wire-format.md](wire-format.md#refs-and-keys)) |
+| 404, marked | unknown name, or a malformed or missing key ([wire-format.md](wire-format.md#refs-and-keys)) |
 | anything else, marked or not | the view failed, or something between the browser and the view answered |
 
 The client's side of each row is in [client.md](client.md#results). The header tells the

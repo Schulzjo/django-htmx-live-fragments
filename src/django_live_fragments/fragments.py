@@ -68,11 +68,14 @@ def fragment_class(name: str) -> type[LiveFragment] | None:
     return registry.get(name)
 
 
-def key_is_well_formed(cls: type[LiveFragment], key: str) -> bool:
-    """Whether `key` matches the key format and round-trips through `cls.key_type`.
+def ref_is_well_formed(cls: type[LiveFragment], key: str | None) -> bool:
+    """Whether `key` matches the key format and round-trips through `cls.key_type`; for no key
+    (`None`), whether `cls` can do without one.
 
     Any exception from `key_type` other than the three of a malformed key propagates.
     """
+    if key is None:
+        return not requires_key(cls)
     if not _matches(KEY_FORMAT, key):
         return False
     try:
@@ -80,6 +83,12 @@ def key_is_well_formed(cls: type[LiveFragment], key: str) -> bool:
     except (ValueError, TypeError, ValidationError):
         return False
     return str(value) == key
+
+
+def requires_key(cls: type[LiveFragment]) -> bool:
+    """Whether `cls` sets `key_type`, itself or in a base: `str` counts, the default doesn't."""
+    setter = next(klass for klass in cls.__mro__ if "key_type" in vars(klass))
+    return setter is not LiveFragment
 
 
 def _register(cls: type[LiveFragment]) -> None:

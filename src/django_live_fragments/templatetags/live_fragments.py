@@ -19,7 +19,8 @@ from django.utils.safestring import SafeString
 
 from django_live_fragments import conf
 from django_live_fragments.fragments import fragment_class
-from django_live_fragments.fragments import key_is_well_formed
+from django_live_fragments.fragments import ref_is_well_formed
+from django_live_fragments.fragments import requires_key
 from django_live_fragments.rendering import render_fragment
 
 if TYPE_CHECKING:
@@ -83,6 +84,9 @@ class LiveFragmentNode(template.Node):
         if cls is None:
             msg = f"No live fragment is named {name!r}."
             raise template.TemplateSyntaxError(msg)
+        if self.key is None and requires_key(cls):
+            msg = f"{cls.name!r} sets key_type, so it needs key=… (docs/spec/wire-format.md#refs-and-keys)."
+            raise template.TemplateSyntaxError(msg)
         key = None if self.key is None else _checked_key(cls, self.key.resolve(context))
         fragment = cls(request, key)
         for seed, value in self.seeds.items():
@@ -98,7 +102,7 @@ class LiveFragmentNode(template.Node):
 def _checked_key(cls: type[LiveFragment], value: object) -> str:
     # None is an unsaved object or a mistyped variable: an unkeyed fragment omits `key`.
     key = "" if value is None else str(value)
-    if not key_is_well_formed(cls, key):
+    if not ref_is_well_formed(cls, key):
         msg = f"{value!r} is not a well-formed key for {cls.name!r} (docs/spec/wire-format.md#refs-and-keys)."
         raise template.TemplateSyntaxError(msg)
     return key
