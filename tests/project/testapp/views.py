@@ -20,6 +20,7 @@ from django_live_fragments.backends import get_backend
 from django_live_fragments.fragments import fragment_class
 from django_live_fragments.fragments import ref_is_well_formed
 from tests import echarts
+from tests.project.testapp import jobs
 from tests.project.testapp import services
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
@@ -233,3 +234,40 @@ def charts_page(request: HttpRequest) -> HttpResponse:
     client, echarts and the widgets recipe's lifecycle script."""
     context = {"a": request.GET.getlist("a"), "b": request.GET.getlist("b"), "echarts_script": echarts.STATIC_PATH}
     return render(request, "testapp/charts.html", context)
+
+
+def jobs_page(request: HttpRequest) -> HttpResponse:
+    """The status of each job in `key`, with the client and the replacing-polling recipe's script."""
+    return render(request, "testapp/jobs.html", {"keys": request.GET.getlist("key")})
+
+
+@require_POST
+def start_job(request: HttpRequest, key: str) -> HttpResponse:
+    services.start_job(key, int(request.POST["total"]), float(request.POST["expected"]))
+    return HttpResponse("started")
+
+
+@require_POST
+def run_job(request: HttpRequest, key: str) -> HttpResponse:
+    """Runs the job in one open transaction and answers once it committed."""
+    services.run_job(key)
+    return HttpResponse("ran")
+
+
+@require_POST
+def step_job(request: HttpRequest, key: str) -> HttpResponse:
+    """Lets a running job take its next step."""
+    jobs.steps(key).release()
+    return HttpResponse("stepped")
+
+
+@require_POST
+def finish_job(request: HttpRequest, key: str) -> HttpResponse:
+    services.finish_job(key)
+    return HttpResponse("finished")
+
+
+@require_POST
+def add_file(request: HttpRequest, key: str) -> HttpResponse:
+    services.add_file(key)
+    return HttpResponse("added")

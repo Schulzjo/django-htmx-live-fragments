@@ -16,3 +16,7 @@ def room_topic(pk: int) -> str:
 
 def sales_topic(report: str) -> str:
     return f"sales:{report}"
+
+
+def job_topic(key: str) -> str:
+    return f"job:{key}"

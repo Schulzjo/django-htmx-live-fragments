@@ -39,7 +39,7 @@ artifacts for 90 days, so the numbers it measured are copied here.
 
 | Criterion | Target | Result | Evidence |
 |---|---|---|---|
-| Every spec rule has a marked test, and the CI check passes | `--spec-strict` passes in CI | **Met**: 75 sections, 59 with a marked test and 16 exempt by name with their reasons; 58 of 58 required tests written | CI's `lint` job, run on every pull request since the change that adds this file ([its runs](https://github.com/Schulzjo/django-htmx-live-fragments/actions/workflows/ci.yml), [`ci.yml`](../.github/workflows/ci.yml)); [`tests/conformance.py`](../tests/conformance.py) (`EXEMPT`) |
+| Every spec rule has a marked test, and the CI check passes | `--spec-strict` passes in CI | **Met**: 76 sections, 60 with a marked test and 16 exempt by name with their reasons; 58 of 58 required tests written | CI's `lint` job, run on every pull request since the change that adds this file ([its runs](https://github.com/Schulzjo/django-htmx-live-fragments/actions/workflows/ci.yml), [`ci.yml`](../.github/workflows/ci.yml)); [`tests/conformance.py`](../tests/conformance.py) (`EXEMPT`) |
 
 ## The freshness invariant
 
