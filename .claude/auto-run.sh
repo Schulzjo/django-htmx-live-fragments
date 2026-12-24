@@ -23,6 +23,7 @@ MAX_RESUMES=30     # usage-limit resumes per PR, about 7 h at LIMIT_WAIT
 MAX_HOURS_PER_PR=5   # working time, the waits for a usage limit's reset or an API retry not counted; a PR takes about 2 h
 STALL_MINUTES=${AUTO_RUN_STALL:-45}   # no transcript write for this long: tell the maintainer (CI's wait is the longest, about 30 min)
 API_RETRY_WAIT=${AUTO_RUN_API_RETRY_WAIT:-120}   # seconds to wait after an API error before resuming the session
+REPORT_WAIT=${AUTO_RUN_REPORT_WAIT:-180}   # seconds a session gets to finish its report after its status
 MAX_API_RETRIES=5    # API-error resumes per PR; past them the run stops
 
 # An update of Claude Code mid-run restarts the background service under the session. This
@@ -143,13 +144,30 @@ start_session() {
   echo "$id"
 }
 
+# Stops session $id and waits until it is no longer listed: `claude stop` returns before that,
+# and the next preflight would take the session for another one that holds the checkout.
+stop_session() {
+  claude stop "$id" >/dev/null 2>&1 || true
+  gone_within "$id" 60 || { claude rm "$id" >/dev/null 2>&1 || true; gone_within "$id" 10; } \
+    || log "$id is still listed after stop and rm: going on beside it"
+}
+
+# Ends a merged PR's session. Its status comes before its last message and its Stop hooks (the
+# Langfuse trace): it gets REPORT_WAIT seconds for them before the stop.
+finish_session() {
+  local waited=0
+  while [ "$(agent "$id" state)" = working ]; do
+    [ "$waited" -lt "$REPORT_WAIT" ] || { log "$id still works $REPORT_WAIT s after its status: stopping it"; break; }
+    sleep 5; waited=$((waited + 5))
+  done
+  stop_session
+}
+
 # Resumes the PR's session $sid in a new background session: sets id and sid.
 # Resuming a session that is still listed starts a copy beside it: stop it, and remove it if
 # stopping leaves it listed (`claude --resume` still finds its transcript).
 resume_session() {
-  claude stop "$id" >/dev/null 2>&1 || true
-  gone_within "$id" 60 || { claude rm "$id" >/dev/null 2>&1 || true; gone_within "$id" 10; } \
-    || log "$id is still listed after stop and rm: resuming beside it"
+  stop_session
   id=$(start_session "Continue the /impl-pr auto run where it stopped." "$label" --resume "$sid") || return 1
   sid=$(agent "$id" sessionId)
   log "resumed as $id, session $sid"
@@ -321,10 +339,10 @@ while :; do
   case "$out" in
     merged)
       merged=$((merged + 1))
-      claude stop "$id" >/dev/null 2>&1 || true ;;
+      finish_session ;;
     package-done)
       merged=$((merged + 1))
-      claude stop "$id" >/dev/null 2>&1 || true
+      finish_session
       if [ "$ACROSS_PACKAGES" = 1 ]; then continue; fi
       notify "Package done after $merged PRs: its digest is in $AUTO/${reason:+. $reason}"
       break ;;
