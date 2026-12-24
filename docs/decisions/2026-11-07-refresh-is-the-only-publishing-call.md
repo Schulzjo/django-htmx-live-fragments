@@ -19,6 +19,10 @@ Automatic reactivity to ORM writes is a non-goal. An explicit call is the only k
 publish whose coverage can be read off the code; a hook covers most writes and says nothing
 about the rest, so it looks like it works until the one write it can't see.
 
+A topic is sent once per commit, however often it was refreshed: code that publishes where it
+writes calls `refresh()` once per row, and an import of 500 rows would send 500 equal
+messages, each waiting out its deadline on a stalled bus.
+
 ## Alternatives
 
 - **Two functions, an immediate `publish()` and a deferred `publish_after_commit()`.** The

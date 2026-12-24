@@ -381,15 +381,15 @@ def test_the_receiver_publishes_once_per_card_a_queryset_delete_removes(
     from tests.project.board.models import Card
 
     todo = board("todo")
-    card(todo, "a")
-    card(todo, "b")
+    cards = [card(todo, "a"), card(todo, "b")]
 
-    with django_capture_on_commit_callbacks(execute=True):
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
         Card.objects.filter(board=todo).delete()
 
-    # Where the admin's `delete_queryset` publishes the board once.
+    # The receiver runs once per card; the commit sends the board's topic once.
     assert not todo.cards.exists()
-    assert recording.published == [topic(todo.pk)] * 2
+    assert len(callbacks) == len(cards)
+    assert recording.published == [topic(todo.pk)]
 
 
 @pytest.mark.spec(SIGNALS)

@@ -3,21 +3,15 @@
 ## `refresh(topic: str, using: str | None = None) -> None`
 
 `refresh()` is the only publishing call, and **it sends nothing when called**: it asks
-Django to send once the current transaction commits.
+Django to send once the current transaction commits. In outline:
 
 ```python
 def refresh(topic, using=None):
-    transaction.on_commit(lambda: _publish(topic), using=using, robust=True)
-
-
-def _publish(topic):
-    try:
-        get_backend().publish(topic)
-    except Exception:
-        logger.exception("refresh(%r) was not published", topic)
+    commit = _current_commit(using)  # what this commit has sent, shared by its calls
+    transaction.on_commit(lambda: commit.publish(topic), using=using, robust=True)
 ```
 
-`_publish` logs failures itself because `robust=True` alone logs them on
+The publish logs its failures itself because `robust=True` alone logs them on
 `django.db.backends.base`, naming the lambda instead of the topic. `robust=True` stays as
 the backstop for anything the `except` doesn't reach.
 
@@ -26,7 +20,7 @@ the backstop for anything the `except` doesn't reach.
 | Inside `transaction.atomic()`, or in a request with `ATOMIC_REQUESTS = True` | sent **after the outermost transaction commits** |
 | The transaction rolls back (an exception, or `set_rollback`) | nothing is sent |
 | No transaction is open (autocommit: a script, a webhook, a Celery task) | sent **immediately**, since every query has already committed |
-| Twice for one topic in one transaction | sent twice, so a viewer may re-render twice: the client bounds refreshes per ref but doesn't drop the second |
+| Several times for one topic in one transaction | sent **once** per commit, so code may call it for every row it writes. A call in a savepoint that rolled back counts for nothing |
 | The send fails (the bus is down), or gets no reply within `PUBLISH_TIMEOUT` (the bus is stalled) | logged at `ERROR` on the `django_live_fragments` logger, naming the topic; the request still completes, delayed by at most `PUBLISH_TIMEOUT` per publish ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)) |
 
 **After commit**, because a browser told earlier would re-fetch before the new row is
@@ -46,8 +40,13 @@ visible, render the *old* state, and never be told again.
   `on_commit`.
 - From async code: `await sync_to_async(refresh)(topic)`. With no transaction open, the
   publish runs at once, and it's a blocking network call.
-- While the bus is stalled, each publish waits out its deadline, so a transaction that
-  calls `refresh()` for five topics delays its request by up to five times `PUBLISH_TIMEOUT`.
+- While the bus is stalled, each topic waits out its deadline, so a transaction that
+  refreshes five topics delays its request by up to five times `PUBLISH_TIMEOUT`. The total is
+  bounded too: once failed publishes have held a commit for twice `LIVENESS_INTERVAL` with
+  none succeeding in between, its remaining topics are not tried, and each is logged like a
+  failed send. So a commit waits at most 22 s. A bus stalled for that long makes every
+  worker's listener reconnect ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)),
+  which refreshes every page.
 - In tests, pytest-django's default `django_db` never commits, so the callback never runs.
   Use `django_capture_on_commit_callbacks(execute=True)`.
 - In `DEBUG`, the in-memory backend logs a publish that reached no subscriber, which
