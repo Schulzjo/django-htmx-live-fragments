@@ -103,14 +103,159 @@ def test_without_a_transaction_refresh_publishes_at_once(recording: RecordingBac
 @pytest.mark.spec(REFRESH)
 @pytest.mark.required("on-commit")
 @pytest.mark.django_db
-def test_a_topic_refreshed_twice_is_sent_twice(
+def test_a_topic_refreshed_500_times_in_one_commit_is_sent_once(
     recording: RecordingBackend, django_capture_on_commit_callbacks: Capture
 ) -> None:
     with django_capture_on_commit_callbacks(execute=True), transaction.atomic():
+        for _ in range(500):
+            publishing.refresh("room:2")
+        publishing.refresh("room:3")
+
+    assert recording.published == ["room:2", "room:3"]
+
+
+def _refresh_in_a_savepoint_that_rolls_back(topic: str) -> None:
+    with pytest.raises(RuntimeError):
+        _refresh_then_raise(topic)
+
+
+@pytest.mark.spec(REFRESH)
+@pytest.mark.django_db(transaction=True)
+def test_a_call_in_a_rolled_back_savepoint_suppresses_neither_an_earlier_nor_a_later_one(
+    recording: RecordingBackend,
+) -> None:
+    with transaction.atomic():
+        publishing.refresh("earlier")
+        _refresh_in_a_savepoint_that_rolls_back("earlier")
+        _refresh_in_a_savepoint_that_rolls_back("later")
+        publishing.refresh("later")
+        _refresh_in_a_savepoint_that_rolls_back("dropped")
+
+    assert recording.published == ["earlier", "later"]
+
+
+@pytest.mark.spec(REFRESH)
+@pytest.mark.django_db(transaction=True)
+def test_after_a_rollback_the_next_transaction_sends(recording: RecordingBackend) -> None:
+    with transaction.atomic():
         publishing.refresh("room:2")
+        transaction.set_rollback(True)
+    with transaction.atomic():
         publishing.refresh("room:2")
 
+    assert recording.published == ["room:2"]
+
+
+@pytest.mark.spec(REFRESH)
+@pytest.mark.django_db(transaction=True)
+def test_two_commits_send_twice(recording: RecordingBackend) -> None:
+    for _ in range(2):
+        with transaction.atomic():
+            publishing.refresh("room:2")
+            publishing.refresh("room:2")
+
     assert recording.published == ["room:2", "room:2"]
+
+
+@pytest.mark.spec(REFRESH)
+@pytest.mark.django_db(transaction=True)
+def test_in_autocommit_every_call_sends(recording: RecordingBackend) -> None:
+    publishing.refresh("room:2")
+    publishing.refresh("room:2")
+
+    assert recording.published == ["room:2", "room:2"]
+
+
+@pytest.mark.spec(REFRESH)
+@pytest.mark.django_db(transaction=True)
+def test_a_refresh_from_an_on_commit_hook_after_the_send_goes_out_again(recording: RecordingBackend) -> None:
+    with transaction.atomic():
+        publishing.refresh("room:2")
+        transaction.on_commit(lambda: publishing.refresh("room:2"))
+
+    assert recording.published == ["room:2", "room:2"]
+
+
+@pytest.mark.spec(REFRESH)
+@pytest.mark.django_db(transaction=True, databases={"default", "other"})
+def test_two_databases_dont_share_what_was_sent(recording: RecordingBackend) -> None:
+    with transaction.atomic(), transaction.atomic(using="other"):
+        publishing.refresh("room:2")
+        publishing.refresh("room:2", using="other")
+
+    assert recording.published == ["room:2", "room:2"]
+
+
+class _FailingUntil(MemoryBackend):
+    """Fails each publish after advancing a fake clock, except the topics in `succeed`."""
+
+    def __init__(self, clock: list[float], step: float, succeed: set[str]) -> None:
+        super().__init__()
+        self.clock, self.step, self.succeed = clock, step, succeed
+        self.tried: list[str] = []
+
+    def publish(self, topic: str) -> None:
+        self.tried.append(topic)
+        self.clock[0] += self.step
+        if topic not in self.succeed:
+            raise BusError(topic)
+
+
+@pytest.mark.spec(REFRESH)
+@pytest.mark.django_db(transaction=True)
+def test_failed_publishes_hold_one_commit_for_at_most_twice_the_liveness_interval(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock = [1000.0]
+    # Each failed publish takes 7 s, far from the 10 s an off-by-one interval would give.
+    backend = _FailingUntil(clock, 7.0, succeed={"ok"})
+    monkeypatch.setattr(publishing, "get_backend", lambda: backend)
+    monkeypatch.setattr(publishing, "monotonic", lambda: clock[0], raising=False)
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 10.0)
+
+    with caplog.at_level(logging.ERROR), transaction.atomic():
+        # Failing 7, 14, 21 s: the fourth is past 20 s and not tried.
+        for topic in ["a", "b", "c", "d", "e"]:
+            publishing.refresh(topic)
+
+    assert backend.tried == ["a", "b", "c"]
+    skipped = [r for r in caplog.records if r.exc_info is None]
+    assert [(r.name, r.levelname) for r in skipped] == [("django_live_fragments", "ERROR")] * 2
+    assert "'d'" in skipped[0].getMessage()
+    assert "'e'" in skipped[1].getMessage()
+
+
+@pytest.mark.spec(REFRESH)
+@pytest.mark.django_db(transaction=True)
+def test_a_success_in_between_resets_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [1000.0]
+    backend = _FailingUntil(clock, 7.0, succeed={"ok"})
+    monkeypatch.setattr(publishing, "get_backend", lambda: backend)
+    monkeypatch.setattr(publishing, "monotonic", lambda: clock[0], raising=False)
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 10.0)
+
+    with transaction.atomic():
+        for topic in ["a", "b", "ok", "c", "d", "e", "f"]:
+            publishing.refresh(topic)
+
+    assert backend.tried == ["a", "b", "ok", "c", "d", "e"]
+
+
+@pytest.mark.spec(REFRESH)
+@pytest.mark.django_db(transaction=True)
+def test_the_next_commit_starts_with_a_fresh_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [1000.0]
+    backend = _FailingUntil(clock, 7.0, succeed=set())
+    monkeypatch.setattr(publishing, "get_backend", lambda: backend)
+    monkeypatch.setattr(publishing, "monotonic", lambda: clock[0], raising=False)
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 10.0)
+
+    for prefix in ["x", "y"]:
+        with transaction.atomic():
+            for n in range(4):
+                publishing.refresh(f"{prefix}{n}")
+
+    assert backend.tried == ["x0", "x1", "x2", "y0", "y1", "y2"]
 
 
 @pytest.mark.spec(REFRESH)
@@ -348,3 +493,35 @@ def test_queryset_update_refreshes_nothing(
     with django_capture_on_commit_callbacks(execute=True):
         services.rename_note(note, "by save")
     assert recording.published == [note_topic(note.pk)]
+
+
+@pytest.mark.spec(REFRESH)
+@pytest.mark.django_db(transaction=True)
+def test_the_bound_holds_from_exactly_twice_the_liveness_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [1000.0]
+    backend = _FailingUntil(clock, 10.0, succeed=set())
+    monkeypatch.setattr(publishing, "get_backend", lambda: backend)
+    monkeypatch.setattr(publishing, "monotonic", lambda: clock[0], raising=False)
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 10.0)
+
+    with transaction.atomic():
+        for topic in ["a", "b", "c"]:
+            publishing.refresh(topic)
+
+    assert backend.tried == ["a", "b"]
+
+
+@pytest.mark.spec("acceptance.md#fault-injection")
+@pytest.mark.django_db(transaction=True)
+def test_a_topic_refreshed_three_times_on_a_failing_bus_is_tried_and_logged_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    backend = _FailingUntil([0.0], 0.0, succeed=set())
+    monkeypatch.setattr(publishing, "get_backend", lambda: backend)
+
+    with caplog.at_level(logging.ERROR), transaction.atomic():
+        for _ in range(3):
+            publishing.refresh("room:2")
+
+    assert backend.tried == ["room:2"]
+    assert [(r.name, r.levelname) for r in caplog.records] == [("django_live_fragments", "ERROR")]

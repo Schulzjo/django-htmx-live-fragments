@@ -165,12 +165,17 @@ def test_the_services_publish_once_their_transaction_commits(
 
     todo, done = board("todo"), board("done")
 
+    # One commit per service, as in a request: one commit sends each topic once.
     with django_capture_on_commit_callbacks(execute=True):
         new = services.create_card(todo, title="new")
+    with django_capture_on_commit_callbacks(execute=True):
         services.edit_card(new, title="renamed")
+    with django_capture_on_commit_callbacks(execute=True):
         services.edit_card(new, status="done")
+    with django_capture_on_commit_callbacks(execute=True):
         services.move_card(new, done)
-        pk = new.pk
+    pk = new.pk
+    with django_capture_on_commit_callbacks(execute=True):
         services.delete_card(new)
 
     assert recording.published == [

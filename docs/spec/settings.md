@@ -30,7 +30,7 @@ uses their names.
 | `PUBLISH_TIMEOUT` | 2 s | a publish, and each step of the listener's connect ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)) |
 | `CONNECT_TIMEOUT` | 5 s | a stream connect's subscribe and reads, together ([stream.md](stream.md#the-stream-view)) |
 | `QUEUE_SIZE` | 1,000 | the topics a subscription's queue holds ([backends.md](backends.md#interface)) |
-| `LIVENESS_INTERVAL` | 10 s | how often the listener sends `PING`, and how long it waits for the reply ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)) |
+| `LIVENESS_INTERVAL` | 10 s | how often the listener sends `PING`, and how long it waits for the reply ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)); twice this bounds how long one commit's failed publishes hold it ([publishing.md](publishing.md)) |
 | `RECONNECT_BACKOFF` | 0.5 s, doubling to 5 s | the bound of the listener's random reconnect delay ([backends.md](backends.md#the-two-backends)) |
 | `SUBSCRIBE_BATCH` | 10,000 | the topics one `SUBSCRIBE` of the listener's connect sends ([backends.md](backends.md#the-two-backends)) |
 
