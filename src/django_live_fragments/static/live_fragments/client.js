@@ -95,16 +95,25 @@
 
   const busy = (ref) => inFlight.has(ref) || dirty.has(ref) || queued.has(ref);
 
+  // Per ref, the moment of the last refresh by hand that no refresh started after it has
+  // settled yet: such a refresh swaps whatever the version (client.md#refreshing, "by hand").
+  const byHand = new Map();
+
   async function refreshRef(ref) {
     if (inFlight.has(ref)) {
       dirty.add(ref);
       return;
     }
     inFlight.add(ref);
+    const started = ++moment;
     try {
-      await Promise.all(elementsFor(ref).map(refreshElement));
+      await Promise.all(elementsFor(ref).map((el) => refreshElement(el, started)));
     } finally {
       inFlight.delete(ref);
+      // Settled: succeeded or found gone on every wrapper within reach.
+      if (byHand.get(ref) < started && !elementsFor(ref).some((el) => el.hasAttribute("data-lf-stale"))) {
+        byHand.delete(ref);
+      }
       // The swap is synchronous, so this finds the new elements.
       if (dirty.delete(ref)) refreshRef(ref);
     }
@@ -118,10 +127,12 @@
   // on the element: one detached before its response arrives gets `htmx:afterRequest` only
   // there. The request is known by its `xhr`, since the events of a request made inside the
   // wrapper bubble to it, and an ancestor gets a second `htmx:afterRequest` for it.
-  function refreshElement(el) {
+  function refreshElement(el, started) {
     const ref = refOf(el);
     return new Promise((done) => {
       let xhr = null;
+      // The response's `data-lf-at` when the client keeps the element for its unchanged version.
+      let keptAt = null;
       const onBefore = (event) => {
         if (event.detail.elt === el) xhr = event.detail.xhr;
       };
@@ -129,6 +140,11 @@
       const onSwap = (event) => {
         if (xhr === null || event.detail.xhr !== xhr) return;
         if (marked(xhr) && xhr.status === 200) {
+          keptAt = byHand.get(ref) < started ? null : unchanged(el, xhr);
+          if (keptAt !== null) {
+            event.detail.shouldSwap = false;
+            return;
+          }
           const heir = heirs(el);
           // A skipped ref that came back is on the page with nothing subscribed to it: its
           // element is new, as one a change added.
@@ -148,7 +164,7 @@
         el.removeEventListener("htmx:beforeSwap", onSwap);
         el.removeEventListener("htmx:afterRequest", onAfter);
         clearTimeout(timer);
-        onResult(el, ref, result);
+        onResult(el, ref, result, keptAt);
         done();
       };
       // htmx brings no `htmx:afterRequest` for a request an app cancelled, and can no longer
@@ -184,11 +200,30 @@
     retries.delete(ref);
   }
 
-  // `xhr` is null for a refresh that ended at REFRESH_TIMEOUT. See docs/spec/client.md#results.
-  function onResult(el, ref, xhr) {
+  // The response's `data-lf-at` when the element and the marked 200 `xhr` carry the same
+  // `data-lf-version`, else null. Parsed in a template, which runs nothing.
+  function unchanged(el, xhr) {
+    if (!el.hasAttribute("data-lf-version")) return null;
+    const template = document.createElement("template");
+    template.innerHTML = xhr.responseText.trim();
+    const fresh = template.content.querySelector(WRAPPER);
+    if (fresh === null || fresh.getAttribute("data-lf-version") !== el.getAttribute("data-lf-version")) return null;
+    return fresh.getAttribute("data-lf-at");
+  }
+
+  // `xhr` is null for a refresh that ended at REFRESH_TIMEOUT; `keptAt` is the response's
+  // `data-lf-at` when the client kept the element. See docs/spec/client.md#results.
+  function onResult(el, ref, xhr, keptAt) {
     if (marked(xhr) && xhr.status === 200) {
-      // htmx has swapped the new wrapper in, without the old one's marks.
       if (el.hasAttribute("data-lf-stale")) recovered(ref);
+      // Swapped, htmx put the new wrapper in without the old one's marks. Not swapped, the
+      // element was kept for its version, or an app cancelled the swap: its content is no newer.
+      if (!swapped.has(xhr)) {
+        el.removeAttribute("data-lf-stale");
+        if (keptAt !== null) el.setAttribute("data-lf-at", keptAt);
+        // A skipped ref that came back is new, as the swapped-in element would be.
+        if (cameBack(ref)) tokens.set(el, {});
+      }
       settled(ref);
     } else if (isGone(xhr)) {
       const gone = new CustomEvent("lf:gone", { bubbles: true, cancelable: true, detail: { ref, status: xhr.status } });
@@ -223,6 +258,7 @@
       const wrapper = event.target instanceof Element ? event.target.closest(WRAPPER) : null;
       if (wrapper === null || event.target === dispatching) return;
       event.stopPropagation();
+      byHand.set(refOf(wrapper), ++moment);
       refreshRef(refOf(wrapper));
     },
     true,
@@ -240,6 +276,8 @@
   // Per refresh that swaps, the token of each wrapper it replaces, by ref: the wrapper itself
   // and the fragments nested in it, the first of a ref in DOM order.
   const replaced = new WeakMap();
+  // The htmx requests whose response was swapped in.
+  const swapped = new WeakSet();
   const heirs = (el) => {
     const found = new Map();
     for (const wrapper of [el, ...el.querySelectorAll(WRAPPER)]) {
@@ -267,6 +305,7 @@
       const old = before.get(xhr);
       if (old === undefined) return;
       before.delete(xhr);
+      swapped.add(xhr);
       const sent = sentAt.get(xhr);
       // The refresh view's render always follows its request (`never_cache`); any other may be a cache's.
       const cached = !marked(xhr);

@@ -202,6 +202,9 @@ Each rule has a name in bold. Other files cite a rule by its group and name.
   inside a fragment. A refresh by hand is then an
   ordinary refresh: one in flight and one pending, [results](#results) and retries apply
   to it, and it never runs next to the client's own.
+  It always swaps, also when the version is unchanged ([results](#results)): the app asks for it
+  because the page is out of date in a way the version doesn't say, such as text that depends on
+  the time. That holds for the refresh that runs for it, if it had to wait or was retried.
 
 **Why:** [client-side coalescing](../decisions/2026-11-07-client-side-coalescing.md)
 
@@ -210,7 +213,8 @@ Each rule has a name in bold. Other files cite a rule by its group and name.
 The client trusts a status only from the refresh view, which marks every response it
 sends with `LF-Response: 1` ([fragments.md](fragments.md#the-refresh-view)).
 
-- **A marked 200.** htmx has swapped in the new wrapper, and initialises it when the swap
+- **A marked 200.** Unless one of
+  the next two rules keeps the element, htmx has swapped in the new wrapper, and initialises it when the swap
   settles, so any `hx-*` inside keeps working. Nothing more to do. **Only a marked 200 is swapped:** a
   `htmx:beforeSwap` listener on the element sets `shouldSwap = false` for every other
   response to the element's own request, which it knows by `detail.xhr`
@@ -223,6 +227,18 @@ sends with `LF-Response: 1` ([fragments.md](fragments.md#the-refresh-view)).
   cancelled, and an error page would be swapped in. One exception: htmx's
   `response-targets` extension runs after the listener and overrules it
   ([recipes.md](recipes.md#htmx-inside-a-fragment)).
+- **An unchanged version is not swapped.** When the element and the marked 200 both carry
+  `data-lf-version` and the two are equal, the client keeps the element, and with it what the
+  user typed, opened or focused: the `htmx:beforeSwap` listener sets `shouldSwap = false`. The
+  refresh has succeeded all the same. The kept element takes the response's `data-lf-at` and
+  loses `data-lf-stale`, and that of a skipped ref that came back is new, as the swapped-in one
+  would be ([unsubscribed refs](#unsubscribed-refs)). Fragments nested in it stay as they are:
+  each has its own refreshes. A refresh by hand swaps whatever the version
+  ([refreshing](#refreshing), "by hand").
+- **An app may cancel the swap of a marked 200** by setting `shouldSwap = false` in its own
+  `htmx:beforeSwap` listener, to leave alone what the user is working on. The client counts the
+  refresh as succeeded and clears `data-lf-stale`, but leaves `data-lf-at` as it was, since the
+  content is no newer. The app triggers `lf:refresh` once the user is done.
 - **`HX-*` headers are honoured on every response.** htmx acts on `HX-Redirect`,
   `HX-Refresh`, `HX-Location` and `HX-Trigger` before it fires `htmx:beforeSwap`, so the
   guard doesn't stop them, as for every other htmx request of the app: a middleware that
@@ -259,7 +275,7 @@ sends with `LF-Response: 1` ([fragments.md](fragments.md#the-refresh-view)).
 
   So a misbehaving proxy can make a fragment stale, never make it disappear.
 
-**Why:** [a response counts only from the refresh view](../decisions/2026-11-07-a-response-counts-only-from-the-refresh-view.md), [a failed refresh is retried until it succeeds](../decisions/2026-11-07-a-failed-refresh-is-retried-until-it-succeeds.md)
+**Why:** [a response counts only from the refresh view](../decisions/2026-11-07-a-response-counts-only-from-the-refresh-view.md), [a failed refresh is retried until it succeeds](../decisions/2026-11-07-a-failed-refresh-is-retried-until-it-succeeds.md), [an unchanged version is not swapped](../decisions/2026-12-24-an-unchanged-version-is-not-swapped.md)
 
 ### Reconnecting
 

@@ -531,8 +531,9 @@ def test_a_row_fragment_stays_a_row_of_its_table_and_passes_a_verify_check(probe
     }"""
     assert probes.page.evaluate(place, r) == ["TR", "rows", "before", "after"]
 
-    # Two consecutive updates, each swapped in place.
+    # Two consecutive updates, each swapped in place: each changes the version, or it is kept.
     for n in ("1", "2"):
+        probes.version(r, f"v1.{n}")
         publish_heard(probes, r, ROW)
         shows(probes.page, r, n)
         assert probes.page.evaluate(place, r) == ["TR", "rows", "before", "after"]
