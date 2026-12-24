@@ -28,7 +28,7 @@ when the class is defined; one that doesn't is an abstract base
 | `allowed()` | required | whether `self.request` may see this fragment and key. Defining a registered fragment without it raises `ImproperlyConfigured`. Look the key up inside what the user may already see ([rule 1](spec/index.md#rules-the-package-cannot-check)) |
 | `refresh_on()` | `[]` | the topics this fragment depends on, a list or tuple of strings |
 | `context()` | `{}` | the template's context, added to `fragment` (the instance) and `key` |
-| `version()` | `None` | for [verify mode](spec/client.md#verify-mode): a string that changes whenever the data shown changes |
+| `version()` | `None` | a string that changes whenever something the fragment shows changes: a refresh that doesn't change it leaves the fragment alone, and [verify mode](spec/client.md#verify-mode) compares it |
 | `self.request` | | the request, on the page render, the refresh and the stream connect alike |
 | `self.key` | `None` | the key, always a `str`, or `None` for an unkeyed ref |
 
@@ -144,7 +144,7 @@ The client's events in the page ([client.md](spec/client.md)).
 
 | Event | What it does |
 |---|---|
-| `lf:refresh` | refreshes a fragment: trigger it on the wrapper or inside it, `htmx.trigger(el, "lf:refresh")` or an `HX-Trigger: lf:refresh` response header. The nearest wrapper at or above the target is refreshed, at most one request in flight and one pending ([client.md](spec/client.md#refreshing)) |
+| `lf:refresh` | refreshes a fragment: trigger it on the wrapper or inside it, `htmx.trigger(el, "lf:refresh")` or an `HX-Trigger: lf:refresh` response header. The nearest wrapper at or above the target is refreshed, at most one request in flight and one pending ([client.md](spec/client.md#refreshing)). It swaps also when `version()` is unchanged |
 | `lf:gone` | dispatched on a wrapper whose refresh answered a marked 403 or 404, before the client removes it. It bubbles and is cancellable, and `detail` is `{ref, status}`; `preventDefault()` keeps the element, marked `data-lf-gone`, and nothing refreshes it again ([client.md](spec/client.md#results)) |
 
 ## Attributes and headers

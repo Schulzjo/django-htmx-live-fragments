@@ -401,6 +401,23 @@ again. So what a user opens right after their own click is the most likely to be
   that the input then never shows server changes;
 - or render the editable part outside the fragment and make only the read-only part live.
 
+**A refresh with nothing new.** The catch-up after a page load and a topic that covers more
+than the fragment shows both refresh a fragment that hasn't changed. Give it a `version()`
+([fragments.md](fragments.md#livefragment)), and the client leaves it alone, typed text and
+focus included. A refresh that does bring something new still replaces it all. To put that off
+while the user is typing, cancel the swap and ask again later:
+
+```js
+document.addEventListener("htmx:beforeSwap", (e) => {
+  const el = e.detail.elt;  // the fragment that asked, not one around it
+  const input = document.activeElement;
+  if (!el.matches("[data-lf-fragment]") || !input.matches("input, textarea") || !el.contains(input)) return;
+  if (!e.detail.shouldSwap) return;
+  e.detail.shouldSwap = false;
+  input.addEventListener("blur", () => htmx.trigger(el, "lf:refresh"), { once: true });
+});
+```
+
 **Anything the user opens:** a delete confirmation, expanded details, a menu, an inline
 editor. A refresh renders the fragment as the server knows it, which is closed. Open it in a
 slot next to the fragment:

@@ -63,3 +63,5 @@ operators report them.
   check without a report: no false alarm, but no check either.
 - A fragment the stream doesn't subscribe (left out of the URL, dropped over the ref cap,
   or reported as failed or skipped) is never checked: it would be reported for publishes it can't receive.
+- The client also uses `version()` to keep a fragment that hasn't changed. A version that leaves
+  something out is therefore invisible to the check and stale on the page.

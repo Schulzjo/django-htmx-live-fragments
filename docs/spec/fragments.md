@@ -61,14 +61,19 @@
   raises `ImproperlyConfigured`. A `<div>` inside a `<table>` or a `<ul>` is not an
   error to the browser: it moves the `<div>` out, silently.
 - `version()` defaults to `None`. A fragment that defines it returns a string that changes
-  whenever the data it shows changes (`f"{last_updated}:{count}"`), for verify mode
-  ([client.md](client.md#verify-mode)).
+  whenever something it shows changes (`f"{last_updated}:{count}"`), the set and order of the
+  fragments nested in it included. The client keeps a fragment whose version a refresh didn't
+  change ([client.md](client.md#results)), and verify mode compares it
+  ([client.md](client.md#verify-mode)). **So a version that leaves something out leaves the page
+  stale, and verify mode can't see it.** Build it from a query with a total order
+  (`order_by("position", "pk")`): without one, PostgreSQL may return the same rows in another
+  order, and the version changes by itself.
 - `template` is a template name or, on Django 6.0 and later, a template partial
   (`"chat/room.html#messages"`). A registered fragment must set one that loads; the
   system check `django_live_fragments.E001` reports one that doesn't
   ([settings.md](settings.md#system-checks)).
 
-**Why:** [`allowed()` is required](../decisions/2026-11-07-allowed-is-required.md), [register by subclassing](../decisions/2026-11-07-register-by-subclassing.md), [verify mode](../decisions/2026-11-07-verify-mode.md), [a keyed fragment declares its key type](../decisions/2026-11-07-a-keyed-fragment-declares-its-key-type.md), [a fragment declares its wrapper's tag](../decisions/2026-11-07-a-fragment-declares-its-wrapper-tag.md)
+**Why:** [`allowed()` is required](../decisions/2026-11-07-allowed-is-required.md), [register by subclassing](../decisions/2026-11-07-register-by-subclassing.md), [verify mode](../decisions/2026-11-07-verify-mode.md), [an unchanged version is not swapped](../decisions/2026-12-24-an-unchanged-version-is-not-swapped.md), [a keyed fragment declares its key type](../decisions/2026-11-07-a-keyed-fragment-declares-its-key-type.md), [a fragment declares its wrapper's tag](../decisions/2026-11-07-a-fragment-declares-its-wrapper-tag.md)
 
 ### Seeding
 
