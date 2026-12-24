@@ -13,7 +13,8 @@ and leave worktrees behind. Read only; this procedure changes nothing.
 3. **Work packages:** `gh issue list --state open`, and in `.plans/phase-*.md` and
    `.plans/pkg-*.md` each file's `Issue:` or `Revise before posting` line. For the open
    package issue with the lowest number, its first unticked PR and the PRs before it:
-   merged, open, or not started. A package file with neither line is waiting to be
+   merged, open, or not started. A `Base:` line names the package's own branch: its PRs merge
+   there, and a last PR brings it to `main`. A package file with neither line is waiting to be
    posted: its first `/impl-pr` posts it.
 4. **Spikes:** in `.plans/phase-0-spikes.md`, the unticked spikes, and for each a
    `.plans/spike-<slug>.md` note or none. With all of them ticked, skip this.
@@ -36,6 +37,10 @@ you questions waits for the answers there".
 2. **PRs to review and merge**, those with passing CI: spec and `docs/` PRs first (plans
    and later PRs are built from them), then in the order their package file lists them. A PR
    whose CI fails goes back to the session that opened it, or to a new `/impl-pr <branch>`.
+   The PR of a `package/` branch into `main` is merged with `gh pr merge <n> --rebase`, after
+   reading the package's digest: a squash would make one commit of all its PRs. If every PR of
+   the package is merged and that PR isn't open, opening it comes first
+   (`.claude/skills/impl-pr/SKILL.md`, section 7).
 3. **Sessions to start**, each a new session, with its exact command:
    - `/impl-pr`: when the open package with the lowest issue number, or a package
      waiting to be posted, has an unticked PR. If that PR builds on one still open, it

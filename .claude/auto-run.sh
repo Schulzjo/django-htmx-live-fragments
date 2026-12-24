@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Runs `/impl-pr auto` PR after PR, each in a new background session with Remote Control on,
-# so each one shows in claude.ai/code and the Claude app while it runs. It goes on while each
-# PR merges by itself, and stops at the end of the work package, at a PR that can't merge on its own,
-# or when its budget is used. At a usage limit (the session's status `limited`, or the limit's
-# message) it waits for the reset and resumes the session; after an API error (a connection
-# lost mid-response) it waits a little and resumes it.
+# Runs `/impl-pr auto` PR after PR, each in a new background session with Remote Control on, so
+# each one shows in claude.ai/code and the Claude app while it runs. It goes on while each PR merges
+# by itself into the package's branch (the `Base:` line of its package file; never into main), and
+# stops at the end of the package, at a PR that can't merge on its own, or when its budget is used.
+# At a usage limit (the session's status `limited`, or the limit's message) it waits for the reset
+# and resumes the session; after an API error (a connection lost mid-response) it waits a little
+# and resumes it.
 #
 # Run it from the main checkout, in a terminal left open (the Mac is kept awake meanwhile):
 #   .claude/auto-run.sh                        # at most 4 PRs, within the current package
@@ -37,7 +38,7 @@ while [ $# -gt 0 ]; do
     --until) UNTIL="$2"; shift 2 ;;
     --model) MODEL="$2"; shift 2 ;;
     --across-packages) ACROSS_PACKAGES=1; shift ;;
-    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -325,7 +326,7 @@ while :; do
       merged=$((merged + 1))
       claude stop "$id" >/dev/null 2>&1 || true
       if [ "$ACROSS_PACKAGES" = 1 ]; then continue; fi
-      notify "Package done after $merged PRs: its digest is in $AUTO/"
+      notify "Package done after $merged PRs: its digest is in $AUTO/${reason:+. $reason}"
       break ;;
     blocked)
       notify "PR $((merged + 1)) can't merge on its own: ${reason:-see $STATUS}. Session '$label' stays open until the next run."
