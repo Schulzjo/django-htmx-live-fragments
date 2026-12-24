@@ -27,6 +27,29 @@
   primary key sets `key_type = int` or `uuid.UUID`. A key the fragment can't accept is
   malformed ([wire-format.md](wire-format.md#refs-and-keys)), so a forged key of the wrong
   type gets a 404 instead of making the lookup raise. `self.key` stays a `str`.
+  Any callable that takes the key works: a type, a function, or a classmethod for a key made
+  of two values, whose `__str__` gives the key back:
+
+  ```python
+  @dataclass(frozen=True)
+  class PriceKey:
+      product_id: int
+      currency: str
+
+      @classmethod
+      def parse(cls, key: str) -> "PriceKey":
+          product_id, currency = key.split("-")  # a ValueError makes the key malformed
+          return cls(int(product_id), currency)
+
+      def __str__(self) -> str:
+          return f"{self.product_id}-{self.currency}"
+
+
+  class Price(LiveFragment):
+      key_type = PriceKey.parse
+      ...
+  ```
+
   Setting `key_type` also makes the key required: a missing one is malformed too, so
   `self.key` is never `None` in such a fragment, and with `key_type = uuid.UUID`,
   `uuid.UUID(self.key)` can't raise. A fragment keyed by text sets `key_type = str`. One class can't serve both `x`

@@ -30,7 +30,9 @@ class LiveFragment:
 
     name: ClassVar[str]
     template: ClassVar[str]
-    key_type: ClassVar[Callable[[str], object]] = str
+    # Not `Callable[[str], object]`: mypy binds that like a method and refuses a classmethod,
+    # a staticmethod or a class with its own `__new__` as the value.
+    key_type: ClassVar[Callable[..., object]] = str
     tag: ClassVar[str] = "div"
 
     def __init__(self, request: HttpRequest, key: str | None = None) -> None:
