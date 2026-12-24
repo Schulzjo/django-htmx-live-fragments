@@ -68,9 +68,14 @@ docs/decisions/              why, one file per decision: <date>-<slug>.md
 
 ## How a change is made
 
-**The base branch is `main`**, the repository's default branch: every PR targets it. The
-skills and the reviewer say *the base branch* and mean this paragraph. Until 0.1.0, the
-spec on it is the complete design of 0.1.0, already written; a PR edits it only where
+**The base branch is `main`**, the repository's default branch: every PR targets it, except
+the PRs of a package with a branch of its own. The package file then has the line
+`Base: package/<slug>` under its heading, and that branch is the base of the package's PRs.
+Each is squashed into it, and once all are in, one last PR brings the branch to `main`,
+**merged by the maintainer with a rebase** (`gh pr merge <n> --rebase`), so that every PR stays
+one commit there. While a package branch is open, other PRs wait, or `main` moves away from
+under it. The skills and the reviewer say *the base branch* and mean this paragraph. Until
+0.1.0, the spec on `main` is the complete design of 0.1.0, already written; a PR edits it only where
 implementing taught something, or where a work package (below) words the change.
 
 **Work comes in packages.** A work package is one issue, landed as several PRs small enough
@@ -122,9 +127,10 @@ new, later-dated file that supersedes the old one.
    content, not a phase number. `spike/` branches are never merged. PR titles are
    conventional commits (`feat: …`, `fix: …`, `feat!: …` for a breaking change).
 6. **Commit, push and merge only when the maintainer asks.** Running `/impl-pr` asks it to
-   commit, push and open its PR; merging stays with the maintainer, also under
-   `/impl-pr auto`, started by `.claude/auto-run.sh`: a PR whose merge gate holds stays
-   open for the maintainer to merge.
+   commit, push and open its PR; merging stays with the maintainer. The one exception is
+   `/impl-pr auto`, started by `.claude/auto-run.sh`: it merges its own PR into the
+   package's branch when the skill's merge gate holds. Only the maintainer merges into
+   `main`.
 7. **Never post review findings or other generated text as PR comments.** Reviews run
    locally and their findings are fixed on the branch. A finding deliberately left unfixed,
    and a browser check done by hand, are recorded in the PR description's *Notes*.
@@ -141,8 +147,9 @@ current: it posts the issue when the package's first PR starts, and ticks the PR
 since. `.claude/auto-run.sh` runs `/impl-pr auto` PR after PR, each in a background session
 with Remote Control on: it decides what doesn't need the maintainer (listed in
 `.plans/auto/decisions.md`), asks only for a non-negotiable, a public name or a split,
-and stops at the first PR whose gate holds, which waits for the maintainer to merge it,
-or at the package's end with a digest for the maintainer's review. A phase-0 spike is run by `/spike <branch>` in a new session, in a worktree of its
+merges each PR whose gate holds into the package's branch, and stops at the package's end
+with a digest and the PR into `main` for the maintainer's review. For a package without a
+branch of its own it stops at the first PR, which waits for the maintainer. A phase-0 spike is run by `/spike <branch>` in a new session, in a worktree of its
 own, and ends with a note for the maintainer's review. Every skill ends with what the
 maintainer does next, by [`.claude/next-steps.md`](.claude/next-steps.md); `/next` says
 it at any time.

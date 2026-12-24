@@ -29,7 +29,7 @@ LOCAL = re.compile(
     r"|\b[AFQ]-\d{3}\b"  # ledger findings, assumptions, open questions
 )
 _LOCAL_BULLET = re.compile(r"^(\s*)- (?:\*\*)?(?:Seeds|Local):")
-_STATUS = re.compile(r"^(?:Issue: #\d+|Revise before posting.*)$")
+_STATUS = re.compile(r"^(?:Issue: #\d+|Base: \S+|Revise before posting.*)$")
 
 
 def hits(text: str, name: str) -> list[str]:

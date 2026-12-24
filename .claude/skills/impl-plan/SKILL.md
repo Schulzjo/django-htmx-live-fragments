@@ -91,6 +91,9 @@ the inventory.
   is kept, and named in the block's `Local:` bullet.
 - **A source that stays local** (an unpublished review) is named in a `Local:` bullet; the
   rest of the file says what it showed.
+- **A branch of its own:** a package of several PRs that `.claude/auto-run.sh` should work
+  through gets the line `Base: package/<slug>` under its heading (AGENTS.md, *How a change is
+  made*). Without it each PR targets `main`, and the auto run stops at the first.
 - **Done when:** every PR merged, every item has its PR or its reason, and the CI jobs the
   PRs reach pass.
 

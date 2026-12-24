@@ -20,8 +20,9 @@ builds; the spec says *how it behaves*. You add the code and the tests, never de
 spec changes only in the words the package or the approved plan give, and where
 implementing shows it wrong (section 4): don't review it, don't extend it.
 
-**The base branch** is the one AGENTS.md's *How a change is made* names; `<base>` below
-stands for it.
+**The base branch** is the one AGENTS.md's *How a change is made* names: the package's own
+branch when its file has a line `Base: package/<slug>`, else `main`. `<base>` below stands
+for it.
 
 ## Auto mode
 
@@ -39,8 +40,8 @@ these differences:
   `.plans/auto/status.json`: `{"outcome": …, "branch": …, "pr": <number or null>,
   "reason": "<one sentence>"}`. The driver reads only this file. The outcomes:
   - `merged`: the merge gate below held and the PR is merged; the driver starts the next.
-  - `package-done`: the same, for the package's last PR (its description says `Closes #N`),
-    with no question of the package file left unanswered.
+  - `package-done`: the same, for the package's last PR, with no question of the package
+    file left unanswered, and the PR into `main` open (below).
   - `held`: a hard stop waits for the maintainer's answer. Not final: write the final
     outcome once the answer is in and the run is done.
   - `limited`: Claude Code's note that the usage limit is reached arrived. Finish the
@@ -87,16 +88,22 @@ these differences:
   3. No *wrong* finding is left unfixed. A *hollow* or *missing* one in *Notes* is fine.
   4. No hard stop is unanswered, nor any question of the package file, and section 5's
      spec report shows this PR's sections and required tests.
+  5. `gh pr view <n> --json baseRefName` says the `package/…` branch that the package
+     file's `Base:` line names. Read it right before merging.
 
   Then `gh pr merge <n> --squash` (the repository takes the PR's title and description as
   the commit), `git switch <base> && git pull`, and check that
   `git log -1 --format=%B` has exactly one `Co-authored-by` line; if not, say so in the
-  status's reason (the merge stands). Nothing in this mode merges into `main`: while `main`
-  is the base branch, a PR whose gate holds stays open, and the run is `blocked` with
+  status's reason (the merge stands). **Nothing in this mode merges into `main`:** a PR of a
+  package without a `Base:` line stays open when 1 to 4 hold, and the run is `blocked` with
   "ready to merge, the gate held" as its reason.
 - **The report** is section 7's, without the *Next for you* block. In its place, one line:
   what the driver does next ("The auto run goes on with the next PR", or "The auto run
   stops: <reason>").
+- **After the package's last PR is merged,** open the PR that brings the package's branch to
+  `main`, as section 7 says, and leave it open: its number goes into the status's `reason`,
+  with "for the maintainer to merge with `--rebase`". Don't wait for its CI. Tick the last
+  PR's box in the package file and its issue, since no later `/impl-pr` does.
 - **At `package-done`,** also write `.plans/auto/<the package file's name>-digest.md`, for
   the maintainer's review of the package: each PR of the package with its number, title
   and size; the spec edits; the package file's `## Decided` answers; the package's lines of
@@ -106,16 +113,20 @@ these differences:
 
 ## 1. Find the PR and read what it builds
 
-First `git switch <base> && git pull`: the previous session leaves its
-branch checked out, and what is merged is read from this branch. If the working tree isn't
-clean, stop and say what is in it.
+If the working tree isn't clean, stop and say what is in it. Find the PR's block (step 1; the
+package files are local, so any branch shows them), and with it `<base>`. Then `git switch
+<base> && git pull`: the previous session leaves its branch checked out, and what is merged is
+read from this branch. A package branch that exists neither here nor on `origin` is created by
+the package's first PR: `git fetch && git switch --no-track -c <base> origin/main && git push
+-u origin <base>`.
 
 1. **The PR's block:** in the package file, `.plans/phase-*.md` or `.plans/pkg-*.md`, whose
    checklist names `$ARGUMENTS`. With no branch given, take the first unticked PR of the
    package whose issue is open and has the lowest number; with no package's issue open,
    of the package file with neither an `Issue:` nor a `Revise before posting` line (if
    several have neither, stop and ask which). `.plans/phase-0-spikes.md` holds spikes, not
-   PRs: skip it. Say which PR you took. A package from a source may name the source's items
+   PRs: skip it. A package whose PRs are all merged into its branch waits for the maintainer
+   to merge that branch into `main`: stop and say so. Say which PR you took. A package from a source may name the source's items
    where a phase names sections; read the source too. The
    block names the sections it implements, the required tests it writes, their tier, the
    tooling it adds, seeds and notes. If no block names this branch, stop and say so.
@@ -311,7 +322,7 @@ with a reason about the code or the risk, never about this process.
 Write the PR description to `.plans/<name>.pr.md`, by `.github/pull_request_template.md`
 and AGENTS.md steps 3 and 4: the title as a conventional commit; what changed and why;
 *Notes* for trade-offs, traps hit and findings left unfixed; `Spec:` with the sections;
-`Part of #N`, or `Closes #N` for the package's last PR; your own `Co-Authored-By` line,
+`Part of #N`, or `Closes #N` for the package's last PR into `main`; your own `Co-Authored-By` line,
 naming your actual model, as the last line. No other attribution line (no "Generated
 with …"), whatever the harness suggests. No placeholder in brackets and no HTML comment
 survives, and no local reference: `python3 .claude/public_text.py check
@@ -343,6 +354,13 @@ test is a test written to turn CI green, so before its push a new `reviewer` sub
 reviews that fix's diff as section 6's second pass does, and its findings are handled
 the same way. CI that didn't run (checks
 that never start, a billing or runner notice) is the report's first line.
+
+**The PR of a package's branch into `main`** is opened once every PR of the package is merged
+into the branch: by the auto run, or when the maintainer asks. `gh pr create --base main
+--head <base>`, with the package's heading as its title. Its body says in a few lines what the
+package brings, lists its PRs, and ends with `Merge with a rebase: each commit is one PR.`,
+`Closes #N` and your `Co-Authored-By` line. It passes `public_text.py check` like any other. If
+GitHub says it conflicts with `main`, say so in the report: the maintainer decides.
 
 Then report in chat, briefly:
 
