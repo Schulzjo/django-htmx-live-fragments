@@ -373,6 +373,29 @@ def test_skipped_ref_comes_back(probes: Probes, end: str) -> None:
 
 
 @pytest.mark.spec(UNSUBSCRIBED)
+@pytest.mark.spec("client.md#results")
+def test_a_skipped_ref_that_comes_back_with_the_same_version_is_kept_and_subscribed(probes: Probes) -> None:
+    a, s = probes.new(), probes.new(skips=[1, 0])
+    probes.version(s, "v1")
+    open_page(probes, f=[a, s], init=random_at("low"))
+    warned(probes.page, 0)
+    done(probes.page, s, 0)
+    # Kept: the element the page rendered, with the response's `data-lf-at`.
+    kept = probes.page.evaluate("(key) => lf.W(key).querySelector(':scope > .n').textContent", s)
+    kept_at = at_of(probes.page, s)
+    # Made in between, and changing what s shows: the first stream doesn't subscribe s.
+    probes.version(s, "v2")
+    probes.publish(s)
+    found = opened(probes.page, 2, timeout=T_MS)
+    shows(probes.page, s, "2")
+    found = streams(probes.page)
+
+    assert kept == "0"
+    assert since_of(found[1]) == min(kept_at, last_id_before(probes.page, 1))
+    assert refs_of(found[1]) == [ref(a), ref(s)]
+
+
+@pytest.mark.spec(UNSUBSCRIBED)
 @pytest.mark.required("skipped ref comes back")
 @pytest.mark.parametrize(("end", "streams_back"), [("low", 11), ("high", 7)])
 @pytest.mark.timeout(90)
