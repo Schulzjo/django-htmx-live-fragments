@@ -212,12 +212,12 @@ def test_a_change_that_only_removed_fragments_resumes_from_the_last_id(probes: P
 
 
 @pytest.mark.spec(SUBSCRIBING)
-def test_changes_less_than_50_ms_apart_make_one_handover(probes: Probes) -> None:
+def test_changes_within_50_ms_of_the_first_make_one_handover(probes: Probes) -> None:
     a, x, y, z = probes.new(), probes.new(), probes.new(), probes.new()
     open_page(probes, f=[a])
     htmls = [render_probe(probes.page, key) for key in (x, y, z)]
 
-    # Each change comes before the last one's 50 ms have passed, the last 80 ms after the first.
+    # y inside the 50 ms that x starts; z at 80 ms, after the run at 50 ms, which starts another.
     probes.page.evaluate(
         """([x, y, z]) => {
           lfh.insert(x, '#root', null);
@@ -226,10 +226,14 @@ def test_changes_less_than_50_ms_apart_make_one_handover(probes: Probes) -> None
         }""",
         htmls,
     )
-    opened(probes.page, 2)
+    opened(probes.page, 3)
     pause(probes.page)
 
-    assert [refs_of(stream) for stream in streams(probes.page)] == [[ref(a)], [ref(a), ref(x), ref(y), ref(z)]]
+    assert [refs_of(stream) for stream in streams(probes.page)] == [
+        [ref(a)],
+        [ref(a), ref(x), ref(y)],
+        [ref(a), ref(x), ref(y), ref(z)],
+    ]
 
 
 @pytest.mark.spec(SUBSCRIBING)
@@ -881,7 +885,7 @@ def test_handover(audited: Page, origin: Worker) -> None:
 
 def test_the_audit_reads_the_streams_once_a_change_s_handover_is_done(page: Page, live_url: str) -> None:
     # A fragment removed just before the audit: the client's handover is still in its 50 ms
-    # debounce, then the old stream stays open next to the new one until that one opens.
+    # wait, then the old stream stays open next to the new one until that one opens.
     # Read in either moment, the count says 1 too early or 2.
     page.add_init_script(HELPERS)
     Probes(page, live_url)

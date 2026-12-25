@@ -14,6 +14,14 @@
     console.error(`${PREFIX} document.currentScript isn't the client's script element (an element named currentScript shadows it), so the client does nothing`);
     return;
   }
+  // A second run in one document, the tag twice or in a boosted `<body>`, does nothing: the
+  // marker is set before the first listener, on `window`, where no element can clobber it.
+  const RUNNING = Symbol.for("django-live-fragments");
+  if (window[RUNNING]) {
+    console.error(`${PREFIX} the client script ran a second time in this document, so this run does nothing`);
+    return;
+  }
+  window[RUNNING] = true;
   const config = script.dataset;
 
   const random = (low, high) => low + Math.random() * (high - low);
@@ -35,8 +43,25 @@
       if (count < refs.length) query.set("dropped", String(refs.length - count));
       return `${config.lfStreamUrl}?${[...fields.slice(0, count), query.toString()].filter(Boolean).join("&")}`;
     };
+    // The URL's length for count + 1 refs, summed rather than encoded: a field is ASCII, and
+    // the fragment set is read up to 20 times a second on a busy page.
+    const head = bytes(`${config.lfStreamUrl}?`);
+    const tail = (n) => {
+      const query = new URLSearchParams();
+      if (since !== null) query.set("since", String(since));
+      if (n < refs.length) query.set("dropped", String(refs.length - n));
+      return query.toString().length;
+    };
     let count = 0;
-    while (count < refs.length && bytes(url(count + 1)) <= URL_BUDGET) count += 1;
+    let sum = 0;
+    while (count < refs.length) {
+      const fieldsLength = sum + fields[count].length;
+      const after = tail(count + 1);
+      const separators = count + (after ? 1 : 0);
+      if (head + fieldsLength + separators + after > URL_BUDGET) break;
+      sum = fieldsLength;
+      count += 1;
+    }
     return { url: url(count), kept: refs.slice(0, count), left: refs.slice(count) };
   }
 
@@ -901,7 +926,7 @@
       console.error(`${PREFIX} the client needs htmx (2.0.4 or later), and window.htmx is missing`);
       return;
     }
-    let debounce = null;
+    let reading = null;
     new MutationObserver((records) => {
       // Once armed, every wrapper that arrives before the run counts as restored: a view
       // transition's swap can come after the change that spent the arming.
@@ -910,8 +935,14 @@
         if (found.length) restoring = false;
         for (const el of found) restored.add(el);
       }
-      clearTimeout(debounce);
-      debounce = setTimeout(onDomChange, 50);
+      // 50 ms after the first change since the last run, never restarted: a page that never
+      // stops changing is still read (client.md#subscribing, "fragment set").
+      if (reading === null) {
+        reading = setTimeout(() => {
+          reading = null;
+          onDomChange();
+        }, 50);
+      }
     }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-lf-gone"] });
     document.addEventListener(
       "htmx:historyRestore",

@@ -150,8 +150,8 @@ tag is the script's whole configuration, in three attributes internal to the pac
 `data-lf-stream-url`, reversed from wherever `django_live_fragments.urls` is included, so
 the client never assumes `/_live/`; `data-lf-heartbeat`, `HEARTBEAT_SECONDS`, so the
 client can tell a silent stream ([client.md](client.md#reconnecting)); and
-`data-lf-verify`, present when verify mode is on. It must be in `<head>`: with `hx-boost`, htmx swaps `<body>` and re-runs its
-scripts, which would open a second stream on every click. A boosted navigation is just a
+`data-lf-verify`, present when verify mode is on. It belongs in `<head>`: with `hx-boost`, htmx swaps `<body>` and re-runs its
+scripts, and a second run of this one only logs an error ([client.md](client.md#subscribing), "start-up"). A boosted navigation is just a
 change of the fragment set ([stream.md](stream.md#stream-lifecycle)).
 
 Its one argument, `verify`, defaults to `False`. `{% live_fragments_js verify=True %}`
