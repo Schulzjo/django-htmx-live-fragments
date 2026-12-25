@@ -1,20 +1,26 @@
 """The test project's fragments, autodiscovered by `apps.ready()`."""
 
+import math
 import uuid
 from functools import cached_property
 from http import HTTPStatus
+from types import SimpleNamespace
 from typing import Any
 
 from django.db.models import Max
+from django.utils import timezone
 
 from django_live_fragments import LiveFragment
+from tests.project.testapp import jobs
 from tests.project.testapp import probes
 from tests.project.testapp import services
+from tests.project.testapp.models import Job
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
 from tests.project.testapp.models import Sale
 from tests.project.testapp.models import rooms_for
 from tests.project.testapp.topics import board_topic
+from tests.project.testapp.topics import job_topic
 from tests.project.testapp.topics import note_topic
 from tests.project.testapp.topics import probe_topic
 from tests.project.testapp.topics import room_topic
@@ -154,6 +160,49 @@ class SalesChartB(SalesChart):
 
     name = "testapp.sales_b"
     template = "testapp/_sales_b.html"
+
+
+# Once a job is overdue its text changes only when it ends: the next look is for a worker
+# that was killed and never calls refresh().
+OVERDUE_LOOK = 60
+
+
+class JobStatus(LiveFragment):
+    """recipes.md's job status (docs/spec/recipes.md#replacing-polling). Its version is the
+    job's row: progress kept outside the database doesn't change it, and a timed refresh,
+    one by hand, swaps anyway."""
+
+    name = "testapp.job_status"
+    template = "testapp/_job_status.html"
+
+    def allowed(self) -> bool:
+        return True
+
+    def refresh_on(self) -> list[str]:
+        return [job_topic(self.key)]  # type: ignore[arg-type]
+
+    def context(self) -> dict[str, Any]:
+        key = str(self.key)
+        job = Job.objects.get(key=key)
+        remaining = job.expected - (timezone.now() - job.started).total_seconds()
+        in_transaction = key in jobs.progress
+        if in_transaction:
+            next_look = 1
+        elif remaining > 0:
+            next_look = math.ceil(remaining)
+        else:
+            next_look = OVERDUE_LOOK
+        status = SimpleNamespace(
+            running=not job.finished,
+            overdue=remaining <= 0,
+            done=jobs.progress.get(key, 0),
+            total=job.total,
+        )
+        return {"job": status, "next_look": next_look}
+
+    def version(self) -> str:
+        job = Job.objects.get(key=self.key)
+        return f"{job.total}:{job.finished}"
 
 
 class ProbeError(Exception):

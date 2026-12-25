@@ -5,6 +5,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.contrib.auth.models import User
 from django.db import models
 from django.db.models import QuerySet
+from django.utils import timezone
 
 
 class Note(models.Model):
@@ -38,3 +39,18 @@ class Sale(models.Model):
 
     def __str__(self) -> str:
         return f"{self.report}: {self.total}"
+
+
+class Job(models.Model):
+    """A job of the replacing-polling recipe (docs/spec/recipes.md#replacing-polling). Its
+    progress while it runs is kept outside the database, in `testapp.jobs`."""
+
+    key = models.CharField(max_length=64, unique=True)
+    total = models.IntegerField()
+    # Seconds after `started` past which the job is overdue.
+    expected = models.FloatField()
+    started = models.DateTimeField(default=timezone.now)
+    finished = models.BooleanField(default=False)
+
+    def __str__(self) -> str:
+        return self.key
