@@ -259,3 +259,8 @@ class StampingBackend(MemoryBackend):
     def publish(self, topic: str) -> None:
         self.stamped.append((topic, time.time() * 1000))
         super().publish(topic)
+
+
+def memory_backend_factory() -> memory.MemoryBackend:
+    """A factory function as `BACKEND`: it isn't a class, and what it returns is a `Backend`."""
+    return memory.MemoryBackend()

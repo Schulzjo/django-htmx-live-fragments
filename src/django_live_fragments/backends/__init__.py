@@ -18,5 +18,11 @@ def get_backend() -> Backend:
         # conf's cache is cleared when LIVE_FRAGMENTS changes, so new settings are a new object.
         current = conf.live_settings()
         if _built is None or _built[0] is not current:
-            _built = (current, import_string(current.BACKEND)())
+            _built = (current, _build(current.BACKEND))
         return _built[1]
+
+
+def _build(path: str) -> Backend:
+    """What calling the `BACKEND` at `path` gives; system check E002 builds it the same way."""
+    built: Backend = import_string(path)()
+    return built

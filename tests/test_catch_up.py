@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import gc
 import json
+import logging
 import math
 import re
 import threading
@@ -32,6 +33,7 @@ from django_live_fragments.backends.base import REFRESH_ALL
 from django_live_fragments.fragments import fragment_class
 from django_live_fragments.rendering import render_fragment
 from tests.backends import LATE_TOPIC
+from tests.backends import BusError
 from tests.backends import ClockBackend
 from tests.backends import ConnectFaultBackend
 from tests.backends import TrackingBackend
@@ -449,6 +451,47 @@ async def test_503_when_subscribe_or_a_read_fails(monkeypatch: pytest.MonkeyPatc
     assert status == HTTPStatus.SERVICE_UNAVAILABLE
     assert len(backend.subscriptions) == (0 if step == "subscribe" else 1)
     assert all(backend.closed(subscription) for subscription in backend.subscriptions)
+
+
+def _refused(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        r
+        for r in caplog.records
+        if r.name == "django_live_fragments"
+        and r.getMessage().startswith("A stream connect")
+        and "503" in r.getMessage()
+    ]
+
+
+@pytest.mark.spec(VIEW)
+@pytest.mark.spec("settings.md#logging")
+@pytest.mark.asyncio
+async def test_a_503_logs_why_once_per_liveness_interval(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(conf, "LIVENESS_INTERVAL", 2.0)
+    await asyncio.sleep(2.1)  # past any line an earlier test logged
+    caplog.set_level(logging.WARNING, logger="django_live_fragments")
+
+    for _ in range(10):
+        status, _, _ = await faulty_connect(monkeypatch, {}, {"last_published"})
+        assert status == HTTPStatus.SERVICE_UNAVAILABLE
+    (record,) = _refused(caplog)
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is not None
+    assert isinstance(record.exc_info[1], BusError)
+
+    await asyncio.sleep(2.1)
+    status, _, _ = await faulty_connect(monkeypatch, {"subscribe": math.inf}, set())
+    assert status == HTTPStatus.SERVICE_UNAVAILABLE
+    first, second = _refused(caplog)
+    assert second.exc_info is not None
+    assert isinstance(second.exc_info[1], TimeoutError)
+
+    # The interval counts from the line logged last, not the first.
+    status, _, _ = await faulty_connect(monkeypatch, {}, {"last_published"})
+    assert status == HTTPStatus.SERVICE_UNAVAILABLE
+    assert _refused(caplog) == [first, second]
 
 
 # ---- ids ----

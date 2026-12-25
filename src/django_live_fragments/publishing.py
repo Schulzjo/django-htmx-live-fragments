@@ -15,6 +15,10 @@ _RECORD = "_live_fragments_commit"
 
 def refresh(topic: str, using: str | None = None) -> None:
     """Publish `topic` once the current transaction on `using` commits; at once in autocommit."""
+    if not isinstance(topic, str):
+        # Raised here, not in the publish after the commit, so the traceback names the caller.
+        msg = f"refresh() takes a topic that is a str, not {type(topic).__name__}."  # type: ignore[unreachable]
+        raise TypeError(msg)
     commit = _current_commit(using)
     transaction.on_commit(lambda: commit.publish(topic), using=using, robust=True)
 

@@ -133,3 +133,9 @@ INTERLEAVING = {
     "valkey": "tests.pubsub_backends.InterleavingValkeyPubSubBackend",
     "redis": "tests.pubsub_backends.InterleavingRedisPubSubBackend",
 }
+
+
+class UnknownLibraryPubSubBackend(PubSubBackend):
+    """A `client_library` the package doesn't know, which the constructor refuses."""
+
+    client_library = "memcached"
