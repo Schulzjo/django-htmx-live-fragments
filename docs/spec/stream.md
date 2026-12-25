@@ -17,7 +17,11 @@ refreshes they trigger.
   its first step: middleware's response phase runs between the two and may open one
   (`SessionMiddleware` saves a modified session, and every session under
   `SESSION_SAVE_EVERY_REQUEST`), which Django would keep until the stream ends. So an
-  open stream holds none.
+  open stream holds none. Neither closes a connection that is inside a transaction. The view
+  runs in none of its own, so such a transaction is the caller's, a Django `TestCase` or
+  pytest-django's `django_db` around the test client, and closing its connection would break
+  it. One that a middleware holds around the view is closed by the body, which runs after the
+  middleware has left it.
 - **Every instance of one connect gets the same `request` object**, so fragments can share
   a lookup by keeping it there
   ([recipes.md](recipes.md#pattern-b-a-live-container-with-live-items), "what a stream
