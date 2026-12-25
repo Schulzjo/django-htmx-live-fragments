@@ -252,3 +252,23 @@ def test_rendering_reads_only_its_stamp_from_the_request() -> None:
     assert set(lookups_in) == {"STARTED_AT"}
     # Each use of `store` is one of those subscripts or that `in` test: no `.get()`, no iteration.
     assert len(store_uses) == len(looked_up) + len(lookups_in)
+
+
+def _allowed_calls(path: Path) -> Iterator[tuple[int, str]]:
+    """Each call of a method named `allowed`, with its function."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "allowed":
+            yield node.lineno, _enclosing(functions, node)
+
+
+@pytest.mark.spec("fragments.md#livefragment")
+def test_allowed_is_called_in_is_allowed_only() -> None:
+    calls = [
+        (str(path.relative_to(PACKAGE_ROOT)), function)
+        for path in sorted(PACKAGE_ROOT.rglob("*.py"))
+        for _, function in _allowed_calls(path)
+    ]
+
+    assert calls == [("fragments.py", "is_allowed")]

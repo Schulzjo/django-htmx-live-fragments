@@ -5,6 +5,7 @@ See docs/spec/fragments.md and docs/spec/wire-format.md#refs-and-keys.
 
 from __future__ import annotations
 
+import inspect
 import re
 from typing import TYPE_CHECKING
 from typing import Any
@@ -65,6 +66,26 @@ class LiveFragment:
         return None
 
 
+def is_allowed(fragment: LiveFragment) -> bool:
+    """Whether the request may see `fragment`: its `allowed()`, which must return `True` or `False`.
+
+    Anything else raises `ImproperlyConfigured`: a coroutine, a generator or an uncalled method is
+    truthy, and would let everyone in.
+    """
+    result: object = fragment.allowed()
+    if result is True or result is False:
+        return result
+    refuse_awaitable(result)
+    msg = f"{fragment.name}: allowed() returned {type(result).__name__}, not True or False."
+    raise ImproperlyConfigured(msg)
+
+
+def refuse_awaitable(value: object) -> None:
+    """Closes a coroutine the package won't await, so that it warns of nothing."""
+    if inspect.iscoroutine(value):
+        value.close()
+
+
 def fragment_class(name: str) -> type[LiveFragment] | None:
     """The fragment registered under `name`, or `None`."""
     return registry.get(name)
@@ -100,6 +121,16 @@ def _register(cls: type[LiveFragment]) -> None:
     if cls.allowed is LiveFragment.allowed:
         msg = f"{_path(cls)} must override allowed(); `return True` makes it public."
         raise ImproperlyConfigured(msg)
+    # The package calls each hook without awaiting it: an async one returns a truthy coroutine.
+    for hook in (*_HOOKS, "key_type"):
+        method = getattr(cls, hook)
+        if inspect.iscoroutinefunction(method) or inspect.isasyncgenfunction(method):
+            msg = f"{_path(cls)}.{hook}() is async; the package calls it synchronously."
+            raise ImproperlyConfigured(msg)
+    key_type: object = cls.key_type
+    if not callable(key_type):
+        msg = f"{_path(cls)}.key_type must be callable, not {key_type!r}."
+        raise ImproperlyConfigured(msg)
     existing = registry.get(cls.name)
     # The same class again is a module reload; the same file under two module paths isn't.
     if existing is not None and _identity(existing) != _identity(cls):
@@ -109,6 +140,12 @@ def _register(cls: type[LiveFragment]) -> None:
         )
         raise ImproperlyConfigured(msg)
     registry[cls.name] = cls
+
+
+# Every method a subclass overrides, found by walking the class so that a new one is covered.
+_HOOKS = tuple(
+    name for name, value in vars(LiveFragment).items() if not name.startswith("_") and inspect.isfunction(value)
+)
 
 
 def _matches(pattern: re.Pattern[str], value: object) -> bool:

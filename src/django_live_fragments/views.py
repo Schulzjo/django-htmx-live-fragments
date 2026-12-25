@@ -21,6 +21,7 @@ from django.views.decorators.cache import never_cache
 
 from django_live_fragments import stream
 from django_live_fragments.fragments import fragment_class
+from django_live_fragments.fragments import is_allowed
 from django_live_fragments.fragments import ref_is_well_formed
 from django_live_fragments.rendering import render_fragment
 
@@ -43,7 +44,7 @@ def refresh_view(request: HttpRequest, name: str, key: str | None = None) -> Htt
     if cls is None or not ref_is_well_formed(cls, key):
         return _marked(HttpResponse(status=HTTPStatus.NOT_FOUND))
     fragment = cls(request, key)
-    if not fragment.allowed():
+    if not is_allowed(fragment):
         return _marked(HttpResponse(status=HTTPStatus.FORBIDDEN))
     return _marked(HttpResponse(render_fragment(fragment)))
 

@@ -19,6 +19,7 @@ from django.utils.safestring import SafeString
 
 from django_live_fragments import conf
 from django_live_fragments.fragments import fragment_class
+from django_live_fragments.fragments import is_allowed
 from django_live_fragments.fragments import ref_is_well_formed
 from django_live_fragments.fragments import requires_key
 from django_live_fragments.rendering import render_fragment
@@ -94,7 +95,7 @@ class LiveFragmentNode(template.Node):
                 msg = f"{cls.name!r} can't be seeded with {seed!r}: only a cached_property of the fragment can."
                 raise template.TemplateSyntaxError(msg)
             setattr(fragment, seed, value.resolve(context))
-        if not fragment.allowed():
+        if not is_allowed(fragment):
             return SafeString()
         return render_fragment(fragment)
 
