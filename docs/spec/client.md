@@ -42,7 +42,9 @@ Each rule has a name in bold. Other files cite a rule by its group and name.
   names the requirement and the script does nothing more. The script reads its
   configuration from its own script element. If `document.currentScript` isn't a
   `<script>` element (an element in the page named `currentScript` shadows it), the
-  script logs this with `console.error` and does nothing more.
+  script logs this with `console.error` and does nothing more. A second run in one
+  document (the tag twice, or in `<body>` of an `hx-boost` page) logs this with
+  `console.error` and does nothing more; the first run goes on.
 - **One EventSource per page**, two only while a handover overlaps them. Opening a stream
   does nothing while one is open or opening, unless it is the new half of a handover, so
   two paths that both reopen ([refused stream and back/forward cache](#reconnecting),
@@ -54,10 +56,11 @@ Each rule has a name in bold. Other files cite a rule by its group and name.
   ([reconnecting](#reconnecting), "since"). Any stream that opens while no element on the
   page is new cancels the pending failed-ref and came-back timers; its own
   `event: warning` arms them again.
-- **Fragment set.** A `MutationObserver` on `document.body`, debounced to 50 ms,
-  recomputes the ref set after any DOM change: an htmx swap, `hx-boost`, a history
-  restore, the app's own JS, or an element marked `data-lf-gone`
-  ([results](#results)). The set is the refs the URL would carry, as built by
+- **Fragment set.** A `MutationObserver` on `document.body` recomputes the ref set after
+  any DOM change: an htmx swap, `hx-boost`, a history restore, the app's own JS, or an
+  element marked `data-lf-gone` ([results](#results)). It runs 50 ms after the first
+  change since it last ran: changes close together are taken at once, and a page that
+  never stops changing is still read. The set is the refs the URL would carry, as built by
   [refs](#subscribing): a ref left out to fit the budget is not in it. If it differs
   from the open stream's, run the handover ([stream.md](stream.md#stream-lifecycle)).
   - It runs whether or not the old stream is open: if EventSource is retrying it, or a
