@@ -12,6 +12,14 @@
 - A registered subclass must override `allowed()`, or registering it raises
   `ImproperlyConfigured`. An override anywhere in the MRO counts, so a project-wide base
   such as `MembersOnly(LiveFragment)` can supply it.
+- **`allowed()` returns `True` or `False`.** Anything else raises `ImproperlyConfigured`,
+  naming the fragment and the type returned, wherever it is called: a coroutine, a generator,
+  a method that wasn't called and a tuple are all truthy, and would let everyone in. So a
+  fragment that loads an object writes `return self.room is not None`.
+- `allowed()`, `refresh_on()`, `context()`, `version()` and `key_type` are synchronous.
+  Defining a registered fragment with an `async def` for one of them raises
+  `ImproperlyConfigured`, naming it, and so does a `key_type` that isn't callable. A
+  `version()` that returns an awaitable raises it at render.
 - Two *different* classes under one name raise `ImproperlyConfigured`, naming both
   modules. The same class again (same `__module__` and `__qualname__`, as on a module
   reload) replaces the entry. A module imported under two paths (`chat.fragments` and

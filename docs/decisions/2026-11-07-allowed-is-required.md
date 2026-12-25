@@ -12,6 +12,10 @@ see this" are the same declaration.
 Every registered fragment overrides `allowed()`, checked when the class is defined; an
 override anywhere in the MRO counts. Public is `def allowed(self): return True`.
 
+It returns `True` or `False`, and it is called in one place, which raises for anything else.
+A value that is merely truthy, such as the coroutine of an `async def`, would otherwise let
+everyone in with nothing but a warning.
+
 ## Alternatives
 
 - **A `public = True` flag alongside `allowed()`.** Two ways to say one thing, plus a rule

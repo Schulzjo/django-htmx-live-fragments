@@ -30,6 +30,7 @@ from django_live_fragments.backends import get_backend
 from django_live_fragments.backends.base import CLOSED
 from django_live_fragments.backends.base import REFRESH_ALL
 from django_live_fragments.fragments import fragment_class
+from django_live_fragments.fragments import is_allowed
 from django_live_fragments.fragments import ref_is_well_formed
 
 if TYPE_CHECKING:
@@ -193,7 +194,7 @@ def _resolve(request: HttpRequest, refs: list[str]) -> _Resolved:
         try:
             fragment = _build(request, ref)
             # A skipped ref is subscribed to nothing, so a forged list can only shrink the subscription.
-            if fragment is None or not fragment.allowed():
+            if fragment is None or not is_allowed(fragment):
                 resolved.skipped.append(ref)
                 continue
             topics = fragment.refresh_on()
