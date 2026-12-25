@@ -150,7 +150,7 @@ def test_e001_passes_for_the_test_projects_fragments() -> None:
     assert "django_live_fragments.E001" not in _ids()
 
 
-# --- E002: BACKEND is importable ---
+# --- E002: BACKEND can be built ---
 
 
 @pytest.mark.parametrize(
@@ -215,6 +215,63 @@ def test_e002_names_the_forced_librarys_extra(monkeypatch: pytest.MonkeyPatch, l
 )
 def test_e002_passes_for_pubsub_with_its_library(backend: str) -> None:
     with override_settings(LIVE_FRAGMENTS={"BACKEND": backend}):
+        assert "django_live_fragments.E002" not in _ids(deploy=True)
+
+
+SECRET = "s3cr3t-pw"  # noqa: S105 - a password no message may hold
+BACKENDS = "backends.md#pubsubbackend-and-its-client-libraries"
+
+
+@pytest.mark.spec(BACKENDS)
+@pytest.mark.parametrize(
+    ("url", "says"),
+    [
+        pytest.param(f"localhost:{SECRET}@6379", "it has no scheme", id="no scheme"),
+        pytest.param(f"http://user:{SECRET}@x", "not http://", id="http"),
+        pytest.param(f"redis://user:{SECRET}@x:port/0", "ValueError", id="port not a number"),
+    ],
+)
+def test_e002_reports_a_backend_url_pubsub_cannot_use(url: str, says: str) -> None:
+    with override_settings(LIVE_FRAGMENTS={"BACKEND": PUBSUB, "BACKEND_URL": url}):
+        message = _only("django_live_fragments.E002")
+
+    assert message.level == checks.ERROR
+    assert message.msg.startswith(f"LIVE_FRAGMENTS['BACKEND'] is {PUBSUB!r}, which can't be built")
+    assert says in message.msg
+    assert SECRET not in message.msg
+    assert SECRET not in str(message.hint)
+
+
+def test_e002_names_only_the_type_of_an_error_that_is_not_improperly_configured() -> None:
+    # A URL parse error can quote the URL; the port is where a password would sit.
+    url = f"redis://user@x:{SECRET}/0"
+    with override_settings(LIVE_FRAGMENTS={"BACKEND": PUBSUB, "BACKEND_URL": url}):
+        message = _only("django_live_fragments.E002")
+
+    assert message.msg.endswith("which can't be built: it raised ValueError.")
+
+
+@pytest.mark.spec(BACKENDS)
+def test_e002_reports_a_client_library_the_package_does_not_know() -> None:
+    backend = "tests.pubsub_backends.UnknownLibraryPubSubBackend"
+    with override_settings(LIVE_FRAGMENTS={"BACKEND": backend}):
+        message = _only("django_live_fragments.E002")
+
+    assert message.msg.startswith(f"LIVE_FRAGMENTS['BACKEND'] is {backend!r}, which can't be built")
+    assert "client_library must be" in message.msg
+
+
+@pytest.mark.parametrize("backend", ["django.http.HttpResponse", "django.utils.timezone.now"])
+def test_e002_reports_a_backend_that_builds_something_else(backend: str) -> None:
+    with override_settings(LIVE_FRAGMENTS={"BACKEND": backend}):
+        message = _only("django_live_fragments.E002")
+
+    assert message.msg.startswith(f"LIVE_FRAGMENTS['BACKEND'] is {backend!r}, which gives ")
+    assert "not a Backend" in message.msg
+
+
+def test_e002_accepts_a_factory_function_that_gives_a_backend() -> None:
+    with override_settings(LIVE_FRAGMENTS={"BACKEND": "tests.backends.memory_backend_factory"}):
         assert "django_live_fragments.E002" not in _ids(deploy=True)
 
 

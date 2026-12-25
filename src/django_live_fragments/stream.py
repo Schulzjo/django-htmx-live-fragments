@@ -54,8 +54,20 @@ ROTATE_SPREAD = (0.8, 1.2)
 ROTATE_GRACE = 10.0
 # What `_Live.next_item` returns when the rotation or the end is due, before any heartbeat.
 _DEADLINE = object()
+# When this process last logged a refused connect, by `time.monotonic()`.
+_refused_logged_at: float | None = None
 # The closes scheduled for subscriptions whose body never started, kept until they finish.
 _closing: set[asyncio.Task[None]] = set()
+
+
+def _log_refused(error: Exception) -> None:
+    # Every open tab retries during an outage, so one line per LIVENESS_INTERVAL.
+    global _refused_logged_at  # noqa: PLW0603
+    now = time.monotonic()
+    if _refused_logged_at is not None and now - _refused_logged_at < conf.LIVENESS_INTERVAL:
+        return
+    _refused_logged_at = now
+    logger.warning("A stream connect was answered 503: %s", type(error).__name__, exc_info=error)
 
 
 def parse_since(value: str | None) -> int | None:
@@ -107,6 +119,7 @@ async def connect(
             await subscription.close()
         if isinstance(error, Exception):
             # The bus is unreachable or stalled; the client reopens with its backoff.
+            _log_refused(error)
             return HttpResponse(status=HTTPStatus.SERVICE_UNAVAILABLE)
         raise
     # Counted from the subscription, so that the revocation bound covers its whole life.
