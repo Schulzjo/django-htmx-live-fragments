@@ -76,7 +76,7 @@ class InterleavingPubSubBackend(PubSubBackend):
                 await connect(reconnect=reconnect)
 
             async def hooked_subscribe(
-                channels: list[str], confirmed: Callable[[asyncio.Event], Awaitable[None]], *, connecting: bool = False
+                confirmed: Callable[[asyncio.Event], Awaitable[None]], *, connecting: bool = False
             ) -> None:
                 if connecting and reconnecting and "reconnect" in self.armed:
                     # Whatever the listener queued so far is read as frames first, so only a
@@ -84,7 +84,7 @@ class InterleavingPubSubBackend(PubSubBackend):
                     for _ in range(DRAIN_TURNS):
                         await asyncio.sleep(0)
                     self._after("reconnect")
-                await subscribe(channels, confirmed, connecting=connecting)
+                await subscribe(confirmed, connecting=connecting)
 
             listener._connect = hooked_connect  # type: ignore[method-assign]  # noqa: SLF001
             listener._subscribe = hooked_subscribe  # type: ignore[method-assign]  # noqa: SLF001
