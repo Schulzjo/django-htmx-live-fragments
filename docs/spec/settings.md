@@ -30,7 +30,7 @@ uses their names.
 | `PUBLISH_TIMEOUT` | 2 s | a publish, and each step of the listener's connect ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)) |
 | `CONNECT_TIMEOUT` | 5 s | a stream connect's subscribe and reads, together ([stream.md](stream.md#the-stream-view)) |
 | `QUEUE_SIZE` | 1,000 | the topics a subscription's queue holds ([backends.md](backends.md#interface)) |
-| `LIVENESS_INTERVAL` | 10 s | how often the listener sends `PING`, and how long it waits for the reply ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)); twice this bounds how long one commit's failed publishes hold it ([publishing.md](publishing.md)) |
+| `LIVENESS_INTERVAL` | 10 s | how often the listener sends `PING`, and how long it waits for the reply ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)); twice this bounds how long one commit's failed publishes hold it ([publishing.md](publishing.md)); a refused connect is logged at most once in it |
 | `RECONNECT_BACKOFF` | 0.5 s, doubling to 5 s | the bound of the listener's random reconnect delay ([backends.md](backends.md#the-two-backends)) |
 | `SUBSCRIBE_BATCH` | 10,000 | the topics one `SUBSCRIBE` of the listener's connect sends ([backends.md](backends.md#the-two-backends)) |
 
@@ -42,7 +42,7 @@ lists: a deployment that really runs one process silences `django_live_fragments
 | ID | Check | Level |
 |---|---|---|
 | `django_live_fragments.E001` | every registered fragment has a `template` that loads: one missing, not found or not compiling is an error naming the fragment | error |
-| `django_live_fragments.E002` | `BACKEND` is importable, and `PubSubBackend` finds its client library ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)) | error |
+| `django_live_fragments.E002` | `BACKEND` can be built: it imports, and calling it, as the first publish does, gives a `Backend` and raises nothing. So a missing client library, a `client_library` the package doesn't know and a `BACKEND_URL` `PubSubBackend` can't parse are errors ([backends.md](backends.md#pubsubbackend-and-its-client-libraries)) | error |
 | `django_live_fragments.W001` | `MemoryBackend` is configured ([backends.md](backends.md#the-two-backends)). A deploy check, run only by `manage.py check --deploy`: as an ordinary check it would warn on every test run, where `DEBUG` is off | warning |
 | `django_live_fragments.W002` | `LIVE_FRAGMENTS` contains a key the package doesn't read (a typo, or a removed setting) | warning |
 
@@ -53,7 +53,7 @@ The package has no exceptions of its own. Configuration mistakes raise Django's
 
 ## Logging
 
-One logger, `django_live_fragments`, and seven kinds of line:
+One logger, `django_live_fragments`, and eight kinds of line:
 
 | Line | Level | Spec |
 |---|---|---|
@@ -64,3 +64,4 @@ One logger, `django_live_fragments`, and seven kinds of line:
 | the listener reconnected, naming how long it was down, and sent `refresh-all` | `INFO` | [backends.md](backends.md#the-two-backends) |
 | in `DEBUG`, a publish that reached no subscriber (`MemoryBackend` only) | `WARNING` | [backends.md](backends.md#the-two-backends) |
 | a time the package keeps on the bus isn't one, naming the key | `WARNING` | [wire-format.md](wire-format.md#frames) |
+| a stream connect was answered 503, with the exception; at most one line per `LIVENESS_INTERVAL` per process, since every open tab retries during an outage | `WARNING` | [stream.md](stream.md#the-stream-view) |

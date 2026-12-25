@@ -92,6 +92,38 @@ def test_a_rollback_publishes_nothing(recording: RecordingBackend) -> None:
 
 
 @pytest.mark.spec(REFRESH)
+@pytest.mark.parametrize(
+    "backend", ["tests.backends.RecordingBackend", "django_live_fragments.backends.pubsub.PubSubBackend"]
+)
+@pytest.mark.parametrize("topic", [123, None, b"room:1", ["room:1"]])
+@pytest.mark.django_db
+def test_a_topic_that_is_not_a_str_raises_at_the_call(
+    backend: str, topic: object, django_capture_on_commit_callbacks: Capture
+) -> None:
+    with (
+        override_settings(LIVE_FRAGMENTS={"BACKEND": backend}),
+        django_capture_on_commit_callbacks(execute=True) as callbacks,
+        transaction.atomic(),
+        pytest.raises(TypeError, match=r"^refresh\(\) takes a topic that is a str, not "),
+    ):
+        publishing.refresh(topic)  # type: ignore[arg-type]
+
+    assert callbacks == []
+
+
+@pytest.mark.spec(REFRESH)
+@pytest.mark.django_db
+def test_a_str_subclass_is_a_topic(recording: RecordingBackend, django_capture_on_commit_callbacks: Capture) -> None:
+    class Topic(str):
+        __slots__ = ()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        publishing.refresh(Topic("room:3"))
+
+    assert recording.published == ["room:3"]
+
+
+@pytest.mark.spec(REFRESH)
 @pytest.mark.required("on-commit")
 @pytest.mark.django_db(transaction=True)
 def test_without_a_transaction_refresh_publishes_at_once(recording: RecordingBackend) -> None:

@@ -17,6 +17,7 @@ the backstop for anything the `except` doesn't reach.
 
 | Where `refresh()` is called | What happens |
 |---|---|
+| With a `topic` that isn't a `str` | `TypeError`, raised by the call itself, so the traceback names the caller; nothing is scheduled |
 | Inside `transaction.atomic()`, or in a request with `ATOMIC_REQUESTS = True` | sent **after the outermost transaction commits** |
 | The transaction rolls back (an exception, or `set_rollback`) | nothing is sent |
 | No transaction is open (autocommit: a script, a webhook, a Celery task) | sent **immediately**, since every query has already committed |
