@@ -234,6 +234,10 @@ don't catch.
 - **Django templates:** `{# … #}` is single-line only; across two lines it renders as text,
   with a 200, on every page. Use `{% comment %}…{% endcomment %}` for anything longer. A
   typo'd `{{ var }}` renders as an empty string, and `{% if a == b %}` doesn't coerce types.
+- **An `except` that hides an exception logs it, or a comment says who does.**
+- **A "must" in the spec says what happens otherwise**, and a test shows it. A debounce in the
+  spec names its longest wait. A lock held across a network call names its throughput, in the
+  PR's *Notes* and in [the limits](docs/spec/backends.md#what-a-backend-does).
 
 ## Writing tests
 
@@ -269,6 +273,14 @@ in good faith, such as a check dropped, a step moved or a value read from the wr
 - **An exception that must propagate** is asserted with `pytest.raises` and the default
   test client. `Client(raise_request_exception=False)` also passes a view that swallows
   it into a 500.
+- **Wrong use:** for each public method, setting and tag a change touches, test what happens
+  when the user gets it wrong (`async def`, a decorator that returns something else, a
+  forgotten `return`, a wrong type, the same thing twice), not only what a wrong request gets.
+  A contract has two ends: what checks one checks the other.
+- **Bad input goes to every backend:** `MemoryBackend` takes what `PubSubBackend` rejects.
+- **Conditions as unkind as a user's:** a page that never stops changing, PostgreSQL, a bus
+  tens of milliseconds away with many connects at once, the user's own `TestCase`. A test that
+  needs a workaround for the package's behaviour asks whether a user's test needs it too.
 - **An order or a race:** hook the step the rule is about (slow it, or run the competing
   call from inside it). Slowing the step next to it doesn't widen the window, and a lock
   with two halves needs a mutant for each half.
@@ -320,3 +332,10 @@ Each of these shipped green once and was found some other way.
   a browser test notices the client script 404ing.
 - **An annotated count over a relation you also filtered on counts only what survived the
   filter.** A fragment test must assert the value it shows, not that it rendered.
+- **A coroutine is truthy.** An `async def` where the package calls a sync method answers
+  "yes", with a `RuntimeWarning` as the only sign.
+- **A debounce that restarts its timer never fires on a page that keeps changing.**
+- **Closing every connection closes the caller's transaction** in a `TestCase`, and an
+  in-memory SQLite database ignores the close, so this suite can't see it unaided.
+- **A lock held until the bus confirms allows one operation per round trip**, which only many
+  callers and a distant bus show.

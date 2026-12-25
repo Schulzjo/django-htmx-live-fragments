@@ -22,7 +22,8 @@ A phase is one wide review, then fixes that are checked on their own:
    blocker, or a major that happens in normal use, steps 2 to 4 repeat.
 
 The phase ends when a verify pass finds no new blocker and no new major that happens in
-normal use, and at the latest after the second verify pass (see *Verdicts*). There is no
+normal use, and at the latest after the second verify pass (see *Verdicts*); in every case,
+not while a note in the ledger is undecided. There is no
 second wide review of a phase.
 
 **Why this shape** (eight single-reviewer rounds on this spec, 2026-11-14/15, 53 findings):
@@ -39,8 +40,9 @@ second wide review of a phase.
   protocol didn't handle. Those are found by checking and by walking sequences, not by
   reading again.
 
-A review never changes its focus: what it notices outside its focus goes into its report as
-a short note, not into the ledger.
+A review never changes its focus: what it notices outside its focus goes into the ledger as
+a note, with its own ID and the severity `note`. The maintainer decides it like a finding,
+`reject` included, and a phase doesn't end while one is undecided.
 
 ## What a review reads
 
@@ -118,7 +120,7 @@ round number, and these instructions.
 - Read this file first (*What a review reads*, *The assumption register*, *Severity*,
   *A finding*, *How a new finding relates to the ledger*), then the ledger and the register.
 - Read all of `docs/spec/` and `docs/decisions/`, because every part depends on the others,
-  but report only what belongs to your assignment. Anything else is a one-line note.
+  but report only what belongs to your assignment. Anything else is a one-line note, which goes into the ledger.
 - Cover your assignment completely rather than stopping at the first findings: list what
   you covered (sections, register rows, sequences) so that what was not covered is visible.
 - **Write as you go.** Create your part file before checking anything, and add to it after
@@ -187,6 +189,7 @@ Rules for the reviewer of a system:
 | **major** | An implementer has to guess behaviour a user can observe, or two places prescribe different observable behaviour |
 | **minor** | Unclear or incomplete, but there is one sensible reading and an implementer would get it right |
 | **nit** | Wording, formatting, style |
+| **note** | Outside the review's focus; decided like a finding |
 
 When in doubt between two levels, take the lower one. Each skill says what the levels mean
 in its focus.
@@ -195,7 +198,7 @@ in its focus.
 
 A finding is written so the maintainer can decide from its first lines, and read on only
 to check. One finding is one problem: cases that need different fixes are separate
-findings. Keep it under 300 words outside the evidence; a major that needs more is
+findings. Its fix answers every symptom it names. Keep it under 300 words outside the evidence; a major that needs more is
 probably two findings or a support question.
 
 Each finding starts with an **At a glance** block, then a **Context** paragraph, then the
@@ -286,7 +289,7 @@ every round. Create it with these two tables if it does not exist:
 - **Round:** wide reviews and verify passes share one numbering. In the *Rounds* table a
   verify pass has the focus `<focus> verify` (`correctness verify`).
 - **ID:** `F-001`, `F-002`, …, never reused; support questions `Q-001`, … in the same
-  table, with the severity `question`.
+  table, with the severity `question`; notes take an `F-` ID with the severity `note`.
 - **Status:** `open`, `fixed`, `deferred`, `rejected`, `duplicate of F-…`, or `settled by
   Q-…` for a finding a support question made unnecessary. A support question is `open`
   until `/spec-fix` has written its answer into the spec, then `answered`.
@@ -362,7 +365,8 @@ When the phase ends:
   defer it as a known risk. Never another patch round;
 - name the next phase.
 
-A phase can't end while a register row has no result; an `unverified` row needs the
+A phase can't end, whatever its verdict, while a note in the ledger is undecided (the
+automatic deferral below decides no note) or while a register row has no result; an `unverified` row needs the
 maintainer's word that it is accepted.
 
 Minors and nits never keep a phase going: they are fixed along the way or deferred.
@@ -378,7 +382,7 @@ Minors and nits never keep a phase going: they are fixed along the way or deferr
    hold, fail and are unverified; for a verify pass, the findings checked and the size of
    the diff.
 4. Hot spots, if any.
-5. At most three one-line notes outside this focus.
+5. The notes outside this focus, each with its ledger ID.
 6. The next step, from the *Verdicts* table: answer the support questions first, then
    tick a decision box under each new finding they don't settle in `.reviews/round-NN.md`,
    then run `/spec-fix`.

@@ -29,6 +29,10 @@ the spec and the decisions.
 3. **Testable rules.** A rule with no observable outcome, so no test could prove it; a rule
    that [`acceptance.md`](../../../docs/spec/acceptance.md) requires but that the spec never
    states.
+4. **Wrong use and silent failures.** What each public method, setting and tag does when the
+   user gets it wrong (`async def`, a wrong type, a forgotten `return`, the same thing
+   twice); each "must" without an "otherwise"; each debounce without a longest wait; each
+   failure the spec leaves silent.
 
 Not in this focus: contradictions and wrong assumptions (correctness), duplication and length
 (simplify). The assumption register is not extended in this phase.

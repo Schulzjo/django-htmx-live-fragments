@@ -184,10 +184,15 @@ Otherwise write `.plans/<branch name without its prefix>.md`, at most about one 
 - **Size:** an estimate of the lines of code and of tests. Above about 200 lines of code,
   propose a split into two PRs, each with its own sections and tests; tests may take as
   many lines as the rules need.
+- **Wrong use and unkind conditions:** what the user can get wrong in what this PR touches
+  (`async def`, a wrong type, a forgotten `return`, the same thing twice) and what happens
+  then; which of AGENTS.md's unkind conditions (a page that never stops changing,
+  PostgreSQL, a distant bus with many connects, the user's own `TestCase`) a test runs under.
 - **Hard to test:** each rule you think no test can prove, with the reason. This is a
   claim for the reviewer to try with a mutant (section 6), not a decision: plan no gap.
 - **Questions:** where the spec leaves a choice this PR can't avoid, or seems to say two
-  things. Each is written as AGENTS.md's *Conventions* say a question is: a sentence
+  things. A spec silence that would hide an error (a failure nothing logs or raises) is a
+  question here, never only a note. Each is written as AGENTS.md's *Conventions* say a question is: a sentence
   ending in "?", then the options, your recommended one first. None is a reason not to
   finish the plan. A choice you made that nobody needs to decide goes under *Code* or
   *Tests*, not here.

@@ -41,14 +41,24 @@ decision file the diff adds or names.
      element;
    - more than one EventSource per page, or a handover that closes the old stream before
      the new one is live;
-   - a silent partial subscription (refs dropped without `event: warning`).
+   - a silent partial subscription (refs dropped without `event: warning`);
+   - a debounce that restarts its timer with no longest wait, or a lock held across a
+     network call whose throughput isn't stated;
+   - closing database connections that may hold the caller's transaction.
 4. **Browser verification.** If the diff touches a swap, the wrapper, the client script or
    the stream, is there a browser test for it, or a note that it was verified by hand?
    Say plainly if neither.
-5. **Ordinary quality.** Logic errors, Django idioms, error handling, typing (`mypy
+5. **Wrong use.** For each public method, setting and tag the diff touches: what happens
+   when the user gets it wrong (`async def`, a decorator that returns something else, a
+   forgotten `return`, a wrong type, the same thing twice), and is it tested (*missing*
+   otherwise)? Does bad input reach both backends? Does what checks one end of a contract
+   check the other? An `except` that hides an exception without logging it, or a comment
+   saying who does, is *wrong*. A fix of one overridable method or setting whose neighbours
+   have the same gap is *missing*.
+6. **Ordinary quality.** Logic errors, Django idioms, error handling, typing (`mypy
    --strict` on Python 3.12 semantics), dead code, comments that narrate history instead of
    stating present facts, multi-line `{# … #}` in templates.
-6. **The PR description**, if there is one (`gh pr view --json title,body`): it becomes the
+7. **The PR description**, if there is one (`gh pr view --json title,body`): it becomes the
    commit message. Is the title a conventional commit? Does it say what and why? Are there
    leftover `[placeholders]` or HTML comments? Does it end with a `Co-Authored-By` trailer
    if an LLM wrote the change?

@@ -52,7 +52,7 @@ spec: text no fix touched was covered by the wide review and is not read for new
 5. **Record what you find** as a round of its own:
    - a problem a fix left behind: title starts with `Fix of F-… incomplete:`;
    - a problem the new text brought: title starts with `Caused by fix of F-…:`;
-   - a problem in text no fix touched is a one-line note, unless it would be a blocker or
+   - a problem in text no fix touched is a one-line note in the ledger, unless it would be a blocker or
      major: then it is a finding, and the report says that it lies outside the fixes.
 
    Write `.reviews/round-NN.md` (the base, the size of the diff, the findings checked, then
@@ -63,7 +63,7 @@ spec: text no fix touched was covered by the wide review and is not read for new
 6. **Verdict and report,** as in the shared rules (*Verdicts*): say for each new major
    whether it happens in normal use or is rare, and why, in one line. On the first verify
    pass of the phase: `continue` if it found a blocker or a major in normal use, otherwise
-   `verified`. On the second: the phase ends either way (`verified`, or `stopped` with the
+   `verified`. On the second: the phase ends either way, once every note is decided (`verified`, or `stopped` with the
    known risks for the implementation listed); there is no third pass.
 
 Don't edit the spec. Don't invent findings: fixes that hold are the expected result.
