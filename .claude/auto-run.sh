@@ -23,7 +23,8 @@ MAX_RESUMES=30     # usage-limit resumes per PR, about 7 h at LIMIT_WAIT
 MAX_HOURS_PER_PR=5   # working time, the waits for a usage limit's reset or an API retry not counted; a PR takes about 2 h
 STALL_MINUTES=${AUTO_RUN_STALL:-45}   # no transcript write for this long: tell the maintainer (CI's wait is the longest, about 30 min)
 API_RETRY_WAIT=${AUTO_RUN_API_RETRY_WAIT:-120}   # seconds to wait after an API error before resuming the session
-REPORT_WAIT=${AUTO_RUN_REPORT_WAIT:-180}   # seconds a session gets to finish its report after its status
+REPORT_QUIET=${AUTO_RUN_REPORT_QUIET:-30}   # no transcript write for this many seconds after the status: the report is done (its longest pause was 14 s)
+REPORT_WAIT=${AUTO_RUN_REPORT_WAIT:-180}   # seconds a session gets at most to finish its report after its status
 MAX_API_RETRIES=5    # API-error resumes per PR; past them the run stops
 
 # An update of Claude Code mid-run restarts the background service under the session. This
@@ -153,11 +154,15 @@ stop_session() {
 }
 
 # Ends a merged PR's session. Its status comes before its last message and its Stop hooks (the
-# Langfuse trace): it gets REPORT_WAIT seconds for them before the stop.
+# Langfuse trace): it gets REPORT_WAIT seconds for them before the stop. `working` alone doesn't
+# say that they are still to come: a session whose turn is over can keep that state when its
+# last message says the run goes on. So a transcript that has gone quiet ends the wait too.
 finish_session() {
-  local waited=0
+  local waited=0 written
   while [ "$(agent "$id" state)" = working ]; do
-    [ "$waited" -lt "$REPORT_WAIT" ] || { log "$id still works $REPORT_WAIT s after its status: stopping it"; break; }
+    written=$(last_write "$sid")
+    [ $(( $(date +%s) - ${written:-0} )) -lt "$REPORT_QUIET" ] || break
+    [ "$waited" -lt "$REPORT_WAIT" ] || { log "$id still writes $REPORT_WAIT s after its status: stopping it"; break; }
     sleep 5; waited=$((waited + 5))
   done
   stop_session

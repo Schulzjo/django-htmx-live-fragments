@@ -72,7 +72,8 @@ these differences:
 - **CI must finish.** Wait until every check has a result. A failing check is fixed on the
   branch as section 7 says, and pushed; still failing after two such pushes, the run is
   `blocked`. A flake is rerun only as section 7 allows, and its "Known flake" line goes
-  under the PR's heading in `decisions.md`. Checks that don't start, a billing or runner notice, or every check failing
+  under the PR's heading in `decisions.md`, as does that of a flake in a local run
+  (section 5). Checks that don't start, a billing or runner notice, or every check failing
   within seconds: `blocked` at once, with what GitHub says.
 - **The merge gate:** all of these, checked by commands, not judged.
   1. Every check of `gh pr checks <n>` passes, on the commit pushed last
@@ -108,8 +109,8 @@ these differences:
   the maintainer's review of the package: each PR of the package with its number, title
   and size; the spec edits; the package file's `## Decided` answers; the package's lines of
   `decisions.md`; the review findings left unfixed; the
-  unreviewed fixes, each with its PR and the lines to read; the known flakes still open. At most
-  two screens, with links rather than copies.
+  unreviewed fixes, each with its PR and the lines to read; the known flakes still open,
+  those of local runs included. At most two screens, with links rather than copies.
 
 ## 1. Find the PR and read what it builds
 
@@ -255,6 +256,12 @@ In this order, all of them, and fix until they pass. Every test run, a scratch t
 copy of the repo included, has a hard limit: `timeout -k 10 <seconds> <command>`, about
 twice its usual length (40 minutes for the whole bus tier). A run that hits it hangs:
 find where before running it again.
+
+A test that fails here and passes when it is rerun, with nothing changed in between, is a flake
+to record, not a pass, also when the PR can't have caused it. Before the rerun, keep the
+failure's output: the next run may not show it again. The test gets section 7's "Known flake" line,
+with "local run" for where it failed, in the PR description's *Notes* and the report. Section 7's
+exception holds too: a failure that shows a guarantee broken is no flake.
 
 1. `uv run ruff check . --fix`, `uv run ruff check .`, `uv run ruff format .`,
    `uv run mypy`.
