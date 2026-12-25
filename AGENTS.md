@@ -198,6 +198,9 @@ don't catch.
 7. **The honest limit stays true and visible.** A write that doesn't call `refresh()`
    refreshes nothing — including `QuerySet.update()`, `bulk_create()` and raw SQL. Don't
    make it look otherwise, and don't delete the test that shows it.
+8. **`allowed()` is called in `is_allowed()` only**, which fails closed: a value that isn't
+   `True` or `False` raises. A direct call passes every test written with a well-behaved
+   fragment. `tests/test_boundaries.py` enforces it.
 
 ## Conventions
 

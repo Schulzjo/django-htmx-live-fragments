@@ -25,7 +25,7 @@ when the class is defined; one that doesn't is an abstract base
 | `template` | none | a template name, or on Django 6.0 and later a partial (`"chat/room.html#messages"`); check `django_live_fragments.E001` reports one that doesn't load |
 | `key_type` | `str` | a callable a key must round-trip through (`int`, `uuid.UUID`); a key that doesn't is malformed, a 404, never a 500; setting it, even to `str`, makes a missing key malformed too ([wire-format.md](spec/wire-format.md#refs-and-keys)) |
 | `tag` | `"div"` | the wrapper's element: `"tr"` for a table row, `"li"` for a list item |
-| `allowed()` | required | whether `self.request` may see this fragment and key. Defining a registered fragment without it raises `ImproperlyConfigured`. Look the key up inside what the user may already see ([rule 1](spec/index.md#rules-the-package-cannot-check)) |
+| `allowed()` | required | whether `self.request` may see this fragment and key. It returns `True` or `False`: anything else raises `ImproperlyConfigured` where it is called. Defining a registered fragment without it raises `ImproperlyConfigured`. Look the key up inside what the user may already see ([rule 1](spec/index.md#rules-the-package-cannot-check)) |
 | `refresh_on()` | `[]` | the topics this fragment depends on, a list or tuple of strings; each fragment that lists a topic makes its own request when the topic is published, and once more when a page loads within 5 s of it |
 | `context()` | `{}` | the template's context, added to `fragment` (the instance) and `key` |
 | `version()` | `None` | a string that changes whenever something the fragment shows changes: a refresh that doesn't change it leaves the fragment alone, and [verify mode](spec/client.md#verify-mode) compares it |
@@ -34,7 +34,9 @@ when the class is defined; one that doesn't is an abstract base
 
 `__init__(self, request, key=None)` stores `self.request` and `self.key` and does nothing
 else. The package calls `refresh_on()`, `context()` and `version()` only after `allowed()`
-returned true. Each method reads state only through `self`, sharing lookups with
+returned true. The methods and `key_type` are synchronous: defining a registered fragment
+with an `async def` for one of them, or a `key_type` that isn't callable, raises
+`ImproperlyConfigured`. Each method reads state only through `self`, sharing lookups with
 `cached_property`: each may run in a different request. A `cached_property` can also be
 seeded from the template tag ([fragments.md](spec/fragments.md#seeding)).
 
