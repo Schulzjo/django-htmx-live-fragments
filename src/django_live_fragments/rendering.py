@@ -5,14 +5,18 @@ See docs/spec/fragments.md#one-render-path.
 
 from __future__ import annotations
 
+import inspect
 import time
 from typing import TYPE_CHECKING
 from typing import Any
 
+from django.core.exceptions import ImproperlyConfigured
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.html import format_html_join
+
+from django_live_fragments.fragments import refuse_awaitable
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -49,7 +53,11 @@ def render_fragment(fragment: LiveFragment) -> SafeString:
     """
     context = {"fragment": fragment, "key": fragment.key, **fragment.context()}
     # Before the template renders: docs/spec/fragments.md#one-render-path says why.
-    version = fragment.version()
+    version: object = fragment.version()
+    if inspect.isawaitable(version):
+        refuse_awaitable(version)
+        msg = f"{fragment.name}: version() returned {type(version).__name__}, which is never awaited."
+        raise ImproperlyConfigured(msg)
     content = render_to_string(fragment.template, context, request=fragment.request)
     attributes: list[tuple[str, object]] = [("data-lf-fragment", fragment.name)]
     if fragment.key is not None:
