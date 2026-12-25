@@ -78,7 +78,7 @@ refreshes they trigger.
   response phase runs. In that last case Django drops the response without starting its
   body or calling `response.close()`, so the close can't live only in the body. If subscribing and
   reading the catch-up times fail, or take longer than `CONNECT_TIMEOUT` together, because the bus is
-  unreachable or stalled, the view answers 503 and the client reopens with its backoff
+  unreachable or stalled, the view answers 503, logs why ([settings.md](settings.md#logging)), and the client reopens with its backoff
   ([client.md](client.md#reconnecting), "refused stream").
 - The loop is `await asyncio.wait_for(subscription.queue.get(), timeout)`, where the
   timeout is `HEARTBEAT_SECONDS`, or less when the rotation or the stream's end comes

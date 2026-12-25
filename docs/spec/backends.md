@@ -170,8 +170,8 @@ deployment docs state them as requirements:
   it's installed, else `redis`. To force one while both are installed, point `BACKEND` at
   a one-line subclass that sets `client_library = "valkey"` or `"redis"`. The backend
   imports the library when it is built, and raises `ImproperlyConfigured` naming the
-  extra to install if it is missing. The system check that `BACKEND` is importable picks
-  the client the same way, so a missing extra fails `manage.py check`
+  extra to install if it is missing. The system check E002 builds the backend, so a missing extra or an unusable
+  `BACKEND_URL` fails `manage.py check`; its message never holds the URL
   ([settings.md](settings.md#system-checks)).
 - **URLs:** `valkey://`, `valkeys://`, `redis://` and `rediss://` are all accepted; the
   scheme is rewritten for the client in use. `unix://` is passed on as it is, and any

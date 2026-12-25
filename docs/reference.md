@@ -42,7 +42,7 @@ seeded from the template tag ([fragments.md](spec/fragments.md#seeding)).
 
 ### `refresh(topic, using=None)`
 
-Publishes `topic`, a string, once the transaction on database `using` (`default` when
+Publishes `topic`, a string (anything else raises `TypeError` at the call), once the transaction on database `using` (`default` when
 `None`) commits; at once when none is open; never on rollback. A failed publish is logged
 at `ERROR` and never fails the request. It is the only way to publish: a write that
 doesn't call it, including `QuerySet.update()`, `bulk_create()` and raw SQL, refreshes
@@ -110,7 +110,7 @@ List an ID in `SILENCED_SYSTEM_CHECKS` to silence it ([settings.md](spec/setting
 | ID | Level | Reports |
 |---|---|---|
 | `django_live_fragments.E001` | error | a registered fragment whose `template` is missing, not found or doesn't compile |
-| `django_live_fragments.E002` | error | a `BACKEND` that doesn't import, or `PubSubBackend` without its client library (install the `[valkey]` or `[redis]` extra) |
+| `django_live_fragments.E002` | error | a `BACKEND` that can't be built: it doesn't import, isn't a `Backend`, or raises when called, such as `PubSubBackend` without its client library (install the `[valkey]` or `[redis]` extra) or with a `BACKEND_URL` it can't parse; the message never holds the URL |
 | `django_live_fragments.W001` | warning | `MemoryBackend` configured; only with `manage.py check --deploy`. Silence it if the site really runs one process |
 | `django_live_fragments.W002` | warning | a key in `LIVE_FRAGMENTS` the package doesn't read |
 
@@ -197,3 +197,4 @@ One logger, `django_live_fragments` ([settings.md](spec/settings.md#logging)).
 | `INFO` | the listener reconnected, naming how long it was down, and sent `refresh-all` |
 | `WARNING` | in `DEBUG`, with `MemoryBackend`, a publish that reached no subscriber |
 | `WARNING` | a time the package keeps on the bus (`lf:last:<h>`, `lf:gap`) isn't one, naming the key |
+| `WARNING` | a stream connect was answered 503, with the exception; at most once per `LIVENESS_INTERVAL` per process |
