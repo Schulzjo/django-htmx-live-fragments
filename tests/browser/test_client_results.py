@@ -214,6 +214,27 @@ def test_a_cancelled_gone_keeps_the_fragment_and_nothing_refreshes_it(probes: Pr
     assert ends(requests(probes.page, key)) == ["load"]
 
 
+@pytest.mark.spec(RESULTS)
+def test_a_gone_mark_restored_by_back_stays_and_is_not_reported_again(probes: Probes) -> None:
+    key = probes.new(statuses=[HTTPStatus.FORBIDDEN, HTTPStatus.OK])
+    probes.page.add_init_script("window.lfKeep = true;")
+    open_page(probes, f=[key], body="boost", link=probes.path(body="boost", client="head"))
+    page = probes.page
+    probes.publish(key)
+    page.wait_for_function("(key) => lf.W(key)?.hasAttribute('data-lf-gone')", arg=key, timeout=HELD_MS)
+
+    page.click("#link")
+    page.wait_for_function("(key) => lf.W(key) === null", arg=key, timeout=HELD_MS)
+    page.go_back()
+    page.wait_for_function("(key) => lf.W(key) !== null", arg=key, timeout=HELD_MS)
+    probes.publish(key)
+    page.wait_for_timeout(QUIET_MS)
+
+    assert marks(page, key) == ["data-lf-gone"]
+    assert [gone["ref"] for gone in recorded(page, "lfGone")] == [ref(key)]
+    assert ends(requests(page, key)) == ["load"]
+
+
 # Anything else is a failure: kept, marked stale, retried.
 
 

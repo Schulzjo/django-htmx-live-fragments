@@ -182,7 +182,9 @@ neither, and is worth it only where the list must also update while the stream i
 
 Use pattern B when item edits are frequent, membership changes rare, and the list well
 inside the limits on the connect path ([stream.md](stream.md#limits-on-the-connect-path)):
-in practice up to about 100 items with integer keys, 50 with UUIDs. A longer
+in practice up to about 100 items with integer keys, 50 with UUIDs.
+The URL budget is the hard limit, and the fragment's *name* counts for every item: with UUID keys,
+112 items fit under an 11-character name and 90 under a 24-character one. A longer
 list needs pattern A or pagination. Membership changes cost
 more in B: each changes the fragment set on every viewer's page, and each handover re-runs
 `allowed()` and `refresh_on()` for every card. Keep **one level of nesting**, a container
@@ -538,3 +540,43 @@ an empty body, which closes the confirmation, and the publish updates the list.
   fragment ([pattern B](#pattern-b-a-live-container-with-live-items) shows the layout).
 
 A morph swap would keep focus, scroll and input state; it is a possible later extension.
+
+## Testing that fragments follow their topics
+
+A fragment that misses a topic fails nowhere: the page is right when it loads and out of date
+after the next change. The usual case is a list that shows the *name* of something edited on
+another page. Verify mode finds it only if `version()` covers the name, and whoever forgot the
+topic has often forgotten it there too. So test it from the outside: make each kind of edit, and
+let every fragment that reads differently afterwards follow a topic that was published.
+
+```python
+FRAGMENTS = [(BoardCards, "1"), (CardDetail, "7")]  # every fragment, with a key from the fixtures
+EDITS = [rename_card, move_card, rename_label]  # functions that post the app's real forms
+
+
+def reads(client, fragment, key):
+    return strip_tags(client.get(f"/_live/f/{fragment.name}/{key}/").content.decode())
+
+
+def follows(user, fragment, key):
+    request = RequestFactory().get("/")
+    request.user = user
+    shown = fragment(request, key)
+    return set(shown.refresh_on()) if shown.allowed() else set()
+
+
+@pytest.mark.parametrize("edit", EDITS)
+def test_every_fragment_follows_what_it_shows(client, user, board, edit, django_capture_on_commit_callbacks):
+    client.force_login(user)
+    before = {f: (reads(client, *f), follows(user, *f)) for f in FRAGMENTS}
+    with mock.patch.object(MemoryBackend, "publish") as publish:
+        with django_capture_on_commit_callbacks(execute=True):
+            edit(client)
+    published = {call.args[0] for call in publish.call_args_list}
+    missed = [f for f, (text, topics) in before.items() if reads(client, *f) != text and not topics & published]
+    assert missed == []
+```
+
+The topics are read before the edit, as an open page's stream did. `strip_tags` leaves out the
+wrapper's times and the CSRF token, and with them any change that shows only in an attribute. A
+test like this found five of the seven gaps in an app with 40 fragments.
