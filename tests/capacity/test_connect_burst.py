@@ -19,6 +19,7 @@ from django.utils.module_loading import import_string
 
 from django_live_fragments import conf
 from tests.bus_fixtures import bus_proxy  # noqa: F401
+from tests.capacity import driver
 from tests.pubsub_backends import FORCED
 
 if TYPE_CHECKING:
@@ -51,8 +52,7 @@ async def connect(backend: PubSubBackend, topic: str) -> float:
 
 @pytest.mark.spec("acceptance.md#capacity-and-endurance")
 @pytest.mark.timeout(120)
-@pytest.mark.asyncio
-async def test_five_hundred_new_topics_at_once_with_the_bus_20_ms_away(
+def test_five_hundred_new_topics_at_once_with_the_bus_20_ms_away(
     bus_proxy: Proxy,  # noqa: F811 (the imported fixture, as an argument)
     bus_url: str,
     library: str,
@@ -60,14 +60,20 @@ async def test_five_hundred_new_topics_at_once_with_the_bus_20_ms_away(
 ) -> None:
     with override_settings(LIVE_FRAGMENTS={"BACKEND": FORCED[library], "BACKEND_URL": bus_proxy.url_for(bus_url)}):
         backend: PubSubBackend = import_string(FORCED[library])()
-    # A worker that already serves a stream: its listener is connected.
-    await backend.subscribe([f"burst:{uuid.uuid4().hex}"])
-    bus_proxy.latency(LATENCY_MS)
-    topics = [f"burst:{uuid.uuid4().hex}" for _ in range(CONNECTS)]
+    outcomes: list[float | BaseException] = []
+    elapsed = 0.0
 
-    started = time.monotonic()
-    outcomes = await asyncio.gather(*(connect(backend, topic) for topic in topics), return_exceptions=True)
-    elapsed = time.monotonic() - started
+    async def scenario() -> None:
+        nonlocal elapsed
+        # A worker that already serves a stream: its listener is connected.
+        await backend.subscribe([f"burst:{uuid.uuid4().hex}"])
+        bus_proxy.latency(LATENCY_MS)
+        topics = [f"burst:{uuid.uuid4().hex}" for _ in range(CONNECTS)]
+        started = time.monotonic()
+        outcomes.extend(await asyncio.gather(*(connect(backend, topic) for topic in topics), return_exceptions=True))
+        elapsed = time.monotonic() - started
+
+    driver.run(scenario())
 
     seconds = sorted(outcome for outcome in outcomes if isinstance(outcome, float))
     failed = len(outcomes) - len(seconds)
