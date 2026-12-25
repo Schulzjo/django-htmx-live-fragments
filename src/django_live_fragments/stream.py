@@ -182,7 +182,15 @@ def _resolve_refs(request: HttpRequest, refs: list[str]) -> _Resolved:
     try:
         return _resolve(request, refs)
     finally:
-        connections.close_all()
+        _close_connections()
+
+
+def _close_connections() -> None:
+    # A connection inside a transaction holds the caller's: a TestCase's, or one around the
+    # test client (stream.md#the-stream-view). The view runs in none of its own.
+    for connection in connections.all(initialized_only=True):
+        if not connection.in_atomic_block:
+            connection.close()
 
 
 def _resolve(request: HttpRequest, refs: list[str]) -> _Resolved:
@@ -326,7 +334,7 @@ async def _frames(live: _Live, since: int | None, catch_up: list[str] | None) ->
     try:
         # Middleware's response phase ran since the view closed its connections, and may have
         # opened one (a session save), which Django would keep until the stream ends.
-        await sync_to_async(connections.close_all)()
+        await sync_to_async(_close_connections)()
         # A spread of reconnects, not a secret.
         retry = random.randint(*RETRY_MS)  # noqa: S311
         yield _frame("heartbeat", 0 if since is None else since, retry=retry)

@@ -47,6 +47,17 @@ jobs:
       matrix:
         python: ["3.12", "3.13", "3.14", "3.15"]
         django: ["5.2", "6.0", "6.1"]
+    # One job runs the server tests a second time on PostgreSQL: a user's TestCase holds a
+    # real transaction there, which an in-memory SQLite database can't show.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: lf
+          POSTGRES_PASSWORD: lf
+          POSTGRES_DB: lf
+        ports: ["16432:5432"]
+        options: --health-cmd "pg_isready --username lf" --health-interval 2s --health-timeout 2s --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -59,6 +70,14 @@ jobs:
       - run: uv run --no-sync python -c "import django; print('Django', django.get_version())"
       # The ten slowest tests, so one creeping toward its timeout shows in every run.
       - run: uv run --no-sync pytest --durations=10
+      # The test project's apps have no migrations: with them on, their foreign keys to
+      # auth_user would be created before the table.
+      - if: matrix.python == '3.14' && matrix.django == '6.1'
+        run: |
+          uv pip install "psycopg[binary]==3.3.10"
+          uv run --no-sync pytest --nomigrations --durations=10
+        env:
+          LF_TEST_DATABASE_URL: postgres://lf:lf@127.0.0.1:16432/lf
 
   browser:
     name: browser (${{ matrix.browser }}, htmx ${{ matrix.htmx }})

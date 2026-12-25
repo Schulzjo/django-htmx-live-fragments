@@ -132,7 +132,8 @@ fails for want of a connection; one that waits for a connection is counted in it
 ## Compatibility
 
 - **CI runs three tiers, each over its own axes**, not one cross-product:
-  - the server tests on Python 3.12–3.15 × Django 5.2 LTS, 6.0, 6.1. Python 3.15 is
+  - the server tests on Python 3.12–3.15 × Django 5.2 LTS, 6.0, 6.1, on
+    SQLite, and once more on PostgreSQL. Python 3.15 is
     non-blocking until Django declares support for it;
   - the browser tests in Chromium, Firefox and WebKit × the oldest supported htmx ([index.md](index.md#what-the-user-writes)) and the newest 2.x.
     EventSource reconnection and `pagehide` differ between engines;
@@ -208,6 +209,7 @@ it proves. Browser tests run in CI (Playwright).
 | **key type:** for a fragment with `key_type = int`, the keys `abc`, `007` and `1_000` get 404 from the refresh view and are skipped by the stream with no `ERROR` line, and the tag raises for them; the same for `uuid.UUID` with an upper-case UUID, and for either with the key left out | a forged or missing key that makes the fragment's own code raise, giving anyone a 500 and an `ERROR` line on demand | [wire-format.md](wire-format.md#refs-and-keys) |
 | **wrong override:** an `async def allowed()` raises when the fragment is defined; one that returns a coroutine, an uncalled method or `None` shows nothing through the tag, the refresh view or the stream | a truthy value that isn't `True`, which lets everyone in | [fragments.md](fragments.md#livefragment) |
 | **restless page** (browser): on a page whose text changes every 20 ms, an inserted fragment is subscribed and a publish to it lands, and a removed one is unsubscribed | a debounce that restarts for ever | [client.md](client.md#subscribing) |
+| **stream in a test case:** after a stream connect inside a `TestCase`, the test's next query succeeds | closing the connection that holds the caller's transaction, which an in-memory SQLite database ignores | [stream.md](stream.md#the-stream-view) |
 | **re-registration:** the same class registered again under a reload doesn't raise | module reloads and double imports | [fragments.md](fragments.md#livefragment) |
 | **two users** (browser): Alice posts, Bob's page updates without Bob acting; Bob doesn't receive Alice's private fragment | the whole loop, end to end | [index.md](index.md#the-loop) |
 | **burst** (browser, fault-injected): 20 publishes in 100 ms with refresh latency held above 200 ms; the fragment ends on the last state | htmx's `queue:last` drops the trailing refresh after an `outerHTML` swap | [client.md](client.md#refreshing) |
