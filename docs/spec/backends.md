@@ -40,7 +40,10 @@ any process (web, worker, cron)           web worker process (uvicorn), 1 of W
   take 12–16 s, while a new stream on that worker gets a 503 after `CONNECT_TIMEOUT`; and
   when its subscription connection ends, the bus serves no one for about 1 µs a topic,
   publishes from every process included, which reaches `PUBLISH_TIMEOUT` at about
-  2,000,000), and above all the **refresh load**, which sizes a deployment more
+  2,000,000), the round trip to the bus (a connect waits for at most the `SUBSCRIBE` in
+  flight and its own, then makes two reads on ten command connections, so a worker opens
+  about 5 ÷ the round trip in seconds streams a second, 250 at 20 ms; a burst that needs
+  longer than `CONNECT_TIMEOUT` gets 503 and reopens), and above all the **refresh load**, which sizes a deployment more
   than the number of connections does:
 
   > refresh load ≈ writes per second to a topic × viewers of that topic × fragments on
@@ -93,7 +96,8 @@ what lets one listener per process serve thousands of streams.
 `PubSubBackend`:
 
 - **subscribes** with refcounted `SUBSCRIBE`/`UNSUBSCRIBE`, and fans out to per-connection
-  queues;
+  queues. One `SUBSCRIBE` is in flight at a time, and the next carries the topics of every
+  connect that waited for it, so connects that arrive together share a round trip to the bus;
 - **reconnects** after any exception in the listener, a dropped connection and a missed
   `PING` reply included: the first attempt at once, each next one after a random delay up
   to a bound that doubles from `RECONNECT_BACKOFF`'s first value to its cap
@@ -204,6 +208,8 @@ parsing `BACKEND_URL`:
   closes the `PubSub` that raised and connects on a new one; otherwise each drop leaves one
   more subscription connection open, and from about 480,000 topics the bus closes it at
   once, its one `SUBSCRIBE` being over the limit.
+  A lost connection is closed apart from the next attempt, with a deadline of
+  `PUBLISH_TIMEOUT`, so a close that waits for unsent data never holds the listener back.
 - Both libraries' `from_url` let an option in the URL's query string win over a keyword
   argument, so `?socket_timeout=5` in `BACKEND_URL` would bring the timeout back.
 
