@@ -86,6 +86,9 @@ Never decide for the maintainer.
      or the bus does, check it before writing it (run it where it can be run), and add or
      update its row in `.reviews/assumptions.md`. A row whose *Relied on in* section you
      changed gets that section's new name; a row the fix made untrue is corrected.
+   - **The neighbours and the other end.** Before closing a finding, look for the same gap in
+     the neighbouring methods, settings and checks, and at the other end of the contract.
+     Close a finding with two symptoms only when both are answered.
    - **Write the spec as if the behaviour already exists.** No history, no "changed from",
      no reference to the review.
 7. **Check:** `uv run ruff format .` (it formats Python blocks in Markdown) and `uv run
