@@ -24,6 +24,7 @@ from tests.project.testapp import jobs
 from tests.project.testapp import services
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
+from tests.project.testapp.models import orders_for
 from tests.project.testapp.models import rooms_for
 
 
@@ -270,4 +271,23 @@ def finish_job(request: HttpRequest, key: str) -> HttpResponse:
 @require_POST
 def add_file(request: HttpRequest, key: str) -> HttpResponse:
     services.add_file(key)
+    return HttpResponse("added")
+
+
+def orders_page(request: HttpRequest) -> HttpResponse:
+    """The user's orders, with the client and the newer-data recipe's script."""
+    return render(request, "testapp/orders.html", {"orders": orders_for(request.user)})
+
+
+@require_POST
+def add_own_order(request: HttpRequest) -> HttpResponse:
+    """The user's own action: adds an order and answers with the region it re-renders."""
+    services.add_order(request.user.pk, request.POST["title"])  # type: ignore[arg-type]
+    return render(request, "testapp/_orders.html", {"orders": orders_for(request.user)})
+
+
+@require_POST
+def add_order_for(request: HttpRequest, username: str) -> HttpResponse:
+    """Someone else's change: adds an order for `username`."""
+    services.add_order(get_object_or_404(User, username=username).pk, request.POST["title"])
     return HttpResponse("added")

@@ -1,0 +1,10 @@
+{% load live_fragments %}<div id="orders">
+  <div hidden>{% live_fragment "orders.changed" %}</div>
+  <p id="orders-newer" hidden>
+    There is newer data. <a href="{{ request.get_full_path }}">Show it</a>
+  </p>
+  <form hx-post="/orders/add/" hx-target="#orders" hx-swap="outerHTML">{% csrf_token %}
+    <input name="title" id="order-title"><button id="order-add">Add</button>
+  </form>
+  <table>{% for order in orders %}<tr class="order"><td>{{ order.title }}</td></tr>{% endfor %}</table>
+</div>

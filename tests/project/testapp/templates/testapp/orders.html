@@ -1,0 +1,6 @@
+{% extends "testapp/base.html" %}{% load live_fragments static %}
+{% block title %}Orders{% endblock %}
+{% block head %}{% live_fragments_js %}<script src="{% static 'testapp/newer_data.js' %}" defer></script>{% endblock %}
+{% block body %}
+{% include "testapp/_orders.html" %}
+{% endblock %}
