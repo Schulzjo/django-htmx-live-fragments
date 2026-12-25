@@ -574,11 +574,14 @@ class _Listener:
         task.add_done_callback(self.releasing.discard)
 
     async def _close_lost(self, pubsub: Any) -> None:
-        # A close past the deadline is abandoned: the connection is lost already, and its
-        # socket goes with the pool's disconnect or the garbage collector.
-        with contextlib.suppress(TimeoutError):
+        # A close past the deadline is abandoned, but the pool still disconnects, so no
+        # socket is left open; the connection is lost already, so nothing else is missed.
+        with contextlib.suppress(Exception):
             async with asyncio.timeout(conf.PUBLISH_TIMEOUT):
-                await _close_quietly(pubsub)
+                await pubsub.aclose()
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(conf.PUBLISH_TIMEOUT):
+                await pubsub.connection_pool.disconnect()
 
     def _now_live(self, *, reconnect: bool) -> None:
         if reconnect:
