@@ -11,25 +11,30 @@ import asyncio
 import gc
 import json
 import logging
+import sys
 import threading
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from typing import Any
 
 import pytest
+from asgiref.sync import async_to_sync
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import connections
+from django.db import transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.sqlite3.base import DatabaseWrapper as SQLiteDatabaseWrapper
 from django.http import HttpResponse
 from django.test import AsyncClient
 from django.test import Client
+from django.test import TestCase
 from django.test import override_settings
 from django.utils.deprecation import MiddlewareMixin
 
 from django_live_fragments import LiveFragment
+from django_live_fragments import stream
 from django_live_fragments.backends import get_backend
 from tests.backends import TrackingBackend
 from tests.sse import TIMEOUT
@@ -167,7 +172,7 @@ class ProbeMiddleware(MiddlewareMixin):
 
 
 @pytest.mark.spec(VIEW)
-@pytest.mark.django_db(databases=["default", "other"])
+@pytest.mark.django_db(databases=["default", "other"], transaction=True)
 @pytest.mark.asyncio
 async def test_the_sync_call_closes_its_connections(opened: Opened, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ProbeMiddleware, "seen", [])
@@ -194,7 +199,7 @@ class OtherOpeningMiddleware(MiddlewareMixin):
 
 
 @pytest.mark.spec(VIEW)
-@pytest.mark.django_db(databases=["default", "other"])
+@pytest.mark.django_db(databases=["default", "other"], transaction=True)
 @pytest.mark.asyncio
 async def test_the_body_closes_the_connections_of_every_database(opened: Opened) -> None:
     opened.recording = True
@@ -240,6 +245,111 @@ async def test_no_held_connection(opened: Opened) -> None:
     assert user_seen == [(False, True)]
     # The sync call opened one, to read the session and the user; the session save, another.
     assert [wrapper.alias for wrapper in opened.seen] == ["default", "default"]
+    assert still_open == []
+
+
+# ---- the caller's transaction ----
+
+
+class CloseSpy:
+    """Each close of a connection that was inside a transaction; SQLite in memory ignores the close."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.in_atomic: list[str] = []
+        # SQLite's wrapper overrides close(); PostgreSQL's doesn't.
+        for wrapper_type in {type(connections[alias]) for alias in connections}:
+            monkeypatch.setattr(wrapper_type, "close", self._spying(wrapper_type.close))
+
+    def _spying(self, close: Callable[[BaseDatabaseWrapper], None]) -> Callable[[BaseDatabaseWrapper], None]:
+        def spying_close(wrapper: BaseDatabaseWrapper) -> None:
+            if wrapper.in_atomic_block:
+                self.in_atomic.append(wrapper.alias)
+            close(wrapper)
+
+        return spying_close
+
+
+async def connect_and_read_first_frame(url: str, middleware: list[str] | None = None) -> None:
+    # Django's test clients, as a user's test has them: unlike the bare ASGI handler, they
+    # don't close old connections at the end of a request.
+    with override_settings(MIDDLEWARE=middleware or settings.MIDDLEWARE):
+        response = await AsyncClient().get(url)
+        assert response.status_code == HTTPStatus.OK
+        reader = StreamReader(response)
+        try:
+            await reader.frame()
+        finally:
+            await reader.close()
+
+
+class TestStreamInATestCase(TestCase):
+    databases = {"default", "other"}
+
+    @pytest.fixture(autouse=True)
+    def _spy(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.spy = CloseSpy(monkeypatch)
+
+    @pytest.mark.spec(VIEW)
+    @pytest.mark.required("stream in a test case")
+    async def test_the_tests_next_query_succeeds(self) -> None:
+        await sync_to_async(User.objects.create_user)("bob")
+        # The sync call opens both databases; the session middleware is in the response phase.
+        await connect_and_read_first_frame(f"{URL}?f=conn.query&since={now_ms()}")
+
+        assert self.spy.in_atomic == []
+        assert await sync_to_async(User.objects.filter(username="bob").exists)()
+
+
+@pytest.mark.spec(VIEW)
+@pytest.mark.django_db(databases=["default", "other"])
+def test_a_connect_under_django_db_closes_no_connection_in_a_transaction(monkeypatch: pytest.MonkeyPatch) -> None:
+    spy = CloseSpy(monkeypatch)
+    User.objects.create_user("carol")
+    # A sync test that drives the stream through async_to_sync: the view's sync call and the
+    # body run in this thread, on the connection that holds the test's transaction.
+    async_to_sync(connect_and_read_first_frame)(
+        f"{URL}?f=conn.query&since={now_ms()}", [*settings.MIDDLEWARE, f"{THIS}.OtherOpeningMiddleware"]
+    )
+
+    assert spy.in_atomic == []
+    assert User.objects.filter(username="carol").exists()
+
+
+# What the view's sync call left open of the connection a middleware holds in a transaction.
+atomic_seen: list[bool] = []
+
+
+def atomic_middleware(get_response: Callable[[HttpRequest], HttpResponse]) -> Any:
+    """Sync: Django runs the view in this thread, inside the transaction it opens."""
+
+    def middleware(request: HttpRequest) -> HttpResponse:
+        with transaction.atomic():
+            User.objects.exists()
+            response = get_response(request)
+            atomic_seen.append(not connections["default"].closed_in_transaction)
+        return response
+
+    return middleware
+
+
+@pytest.mark.spec(VIEW)
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_a_middlewares_transaction_is_closed_by_the_body(opened: Opened, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "atomic_seen", [])
+    opened.recording = True
+    connection = AsgiConnection(f"{URL}?f=conn.plain&since={now_ms()}")
+    with override_settings(MIDDLEWARE=[*settings.MIDDLEWARE, f"{THIS}.atomic_middleware"]):
+        connection.start()
+        try:
+            await connection.message("http.response.body", 0)
+            still_open = opened.still_open()
+        finally:
+            await connection.disconnect()
+
+    assert [wrapper.alias for wrapper in opened.seen] == ["default"]
+    # The sync call left it open, inside the middleware's transaction; the body closed it.
+    assert atomic_seen == [True]
     assert still_open == []
 
 
@@ -373,17 +483,17 @@ async def test_the_subscription_is_closed_when_middleware_replaces_the_response(
 async def test_the_subscription_is_closed_when_the_client_leaves_during_the_bodys_first_step(
     backend: TrackingBackend, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    close_all = connections.close_all
+    close_connections = stream._close_connections  # noqa: SLF001
     calls: list[None] = []
 
-    def held_close_all() -> None:
+    def held_close() -> None:
         calls.append(None)
         # The first call is the view's sync call; the second, the body's first step.
         if len(calls) == 2:  # noqa: PLR2004
             _hold()
-        close_all()
+        close_connections()
 
-    monkeypatch.setattr(connections, "close_all", held_close_all)
+    monkeypatch.setattr(stream, "_close_connections", held_close)
     connection = AsgiConnection(f"{URL}?f=conn.plain&since={now_ms()}")
     connection.start()
     await until(entered.is_set)

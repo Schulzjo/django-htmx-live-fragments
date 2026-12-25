@@ -14,6 +14,7 @@ uv sync                                  # create the venv with every dev tool
 uv run pytest                            # the server tests: in-process, no browser
 uv run pytest tests/test_package.py::test_system_checks_pass   # one test
 uv run --with 'django>=5.2,<5.3' python -m pytest   # on another Django; the bare pytest script ignores --with
+LF_TEST_DATABASE_URL=postgres://lf:lf@127.0.0.1:16432/lf uv run pytest --nomigrations   # the server tests on PostgreSQL (docker compose up -d --wait postgres)
 uv run playwright install                # once: the browsers the browser tests drive
 uv run pytest -m browser                 # the browser tests, in Chromium
 uv run pytest -m browser --browser firefox --browser webkit    # in the other engines
