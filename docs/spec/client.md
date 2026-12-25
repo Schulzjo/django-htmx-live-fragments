@@ -263,6 +263,8 @@ sends with `LF-Response: 1` ([fragments.md](fragments.md#the-refresh-view)).
   still has it. Removal is the
   default because the old content shows deleted data, or data the user may no longer
   see.
+  After Back, an element restored with the mark keeps it, and no second `lf:gone` is
+  dispatched. An app that shows a message looks for `[data-lf-gone]` in the restored page.
 - **Anything else is a failure:** a 5xx, a 401, a 429, any other status, any response
   without `LF-Response`, a network error or a timeout (the client's 30 s timer).
   - Keep the content and set `data-lf-stale` on the wrapper, for CSS.
