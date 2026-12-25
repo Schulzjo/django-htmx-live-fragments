@@ -7,6 +7,7 @@ from http import HTTPStatus
 from types import SimpleNamespace
 from typing import Any
 
+from django.db.models import Count
 from django.db.models import Max
 from django.utils import timezone
 
@@ -18,10 +19,12 @@ from tests.project.testapp.models import Job
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
 from tests.project.testapp.models import Sale
+from tests.project.testapp.models import orders_for
 from tests.project.testapp.models import rooms_for
 from tests.project.testapp.topics import board_topic
 from tests.project.testapp.topics import job_topic
 from tests.project.testapp.topics import note_topic
+from tests.project.testapp.topics import orders_of
 from tests.project.testapp.topics import probe_topic
 from tests.project.testapp.topics import room_topic
 from tests.project.testapp.topics import sales_topic
@@ -203,6 +206,24 @@ class JobStatus(LiveFragment):
     def version(self) -> str:
         job = Job.objects.get(key=self.key)
         return f"{job.total}:{job.finished}"
+
+
+class OrdersChanged(LiveFragment):
+    """recipes.md's empty fragment that says the user's orders changed
+    (docs/spec/recipes.md#offering-newer-data), as the recipe writes it."""
+
+    name = "orders.changed"
+    template = "orders/_changed.html"  # an empty file
+
+    def allowed(self) -> bool:
+        return self.request.user.is_authenticated
+
+    def refresh_on(self) -> list[str]:
+        return [orders_of(self.request.user.pk)]  # type: ignore[arg-type]
+
+    def version(self) -> str:
+        seen = orders_for(self.request.user).aggregate(count=Count("pk"), last=Max("updated_at"))
+        return f"{seen['count']}:{seen['last']}"
 
 
 class ProbeError(Exception):

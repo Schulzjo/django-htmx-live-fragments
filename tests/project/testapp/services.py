@@ -8,10 +8,12 @@ from django_live_fragments import refresh
 from tests.project.testapp import jobs
 from tests.project.testapp.models import Job
 from tests.project.testapp.models import Note
+from tests.project.testapp.models import Order
 from tests.project.testapp.models import Room
 from tests.project.testapp.models import Sale
 from tests.project.testapp.topics import job_topic
 from tests.project.testapp.topics import note_topic
+from tests.project.testapp.topics import orders_of
 from tests.project.testapp.topics import probe_topic
 from tests.project.testapp.topics import room_topic
 from tests.project.testapp.topics import sales_topic
@@ -95,3 +97,10 @@ def add_file(key: str) -> None:
     with transaction.atomic():
         Job.objects.filter(key=key).update(total=F("total") + 1)
         refresh(job_topic(key))
+
+
+def add_order(owner_pk: int, title: str) -> Order:
+    with transaction.atomic():
+        order = Order.objects.create(owner_id=owner_pk, title=title)
+        refresh(orders_of(owner_pk))
+    return order

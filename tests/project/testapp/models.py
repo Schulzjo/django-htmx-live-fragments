@@ -54,3 +54,18 @@ class Job(models.Model):
 
     def __str__(self) -> str:
         return self.key
+
+
+class Order(models.Model):
+    """An order of the newer-data recipe (docs/spec/recipes.md#offering-newer-data)."""
+
+    owner = models.ForeignKey(User, on_delete=models.CASCADE)
+    title = models.CharField(max_length=100)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return self.title
+
+
+def orders_for(user: AbstractBaseUser | AnonymousUser) -> QuerySet[Order]:
+    return Order.objects.filter(owner_id=user.pk).order_by("pk")

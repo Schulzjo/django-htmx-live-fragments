@@ -197,6 +197,55 @@ server (the user's saved filter or search). The key format
 ([wire-format.md](wire-format.md#refs-and-keys)) covers simple filters, not free text.
 Carrying the page's query parameters into the refresh is a possible later extension.
 
+### Offering newer data
+
+In a list the user works in, rows must not move by themselves. Leave the list out of any
+fragment, and let an empty one say that something changed:
+
+```python
+class OrdersChanged(LiveFragment):
+    name = "orders.changed"
+    template = "orders/_changed.html"  # an empty file
+
+    def allowed(self):
+        return self.request.user.is_authenticated
+
+    def refresh_on(self):
+        return [orders_of(self.request.user.pk)]
+
+    def version(self):
+        seen = orders_for(self.request.user).aggregate(count=Count("pk"), last=Max("updated_at"))
+        return f"{seen['count']}:{seen['last']}"
+```
+
+```django
+<div id="orders">
+  <div hidden>{% live_fragment "orders.changed" %}</div>
+  <p id="orders-newer" hidden>
+    There is newer data. <a href="{{ request.get_full_path }}">Show it</a>
+  </p>
+  <table>…</table>
+</div>
+```
+
+```js
+// A refresh hands over the wrapper itself; a page or a region that contains it, something larger.
+htmx.onLoad((root) => {
+  if (root.matches('[data-lf-fragment="orders.changed"]')) {
+    document.getElementById("orders-newer").hidden = false;
+  }
+});
+```
+
+- **`version()` keeps the notice honest.** A refresh with nothing new isn't swapped, so the
+  catch-up after a page load shows no notice.
+- **Keep the fragment and the notice inside the region that the user's own actions re-render.**
+  The answer to an action then brings the new version and a hidden notice, so the user isn't told
+  about their own change.
+- **To update rows in place instead,** fetch them from a view of your own when the signal comes.
+  Give the list a total order, or two reads of the same data differ, and leave a row alone while
+  it has the focus, an open editor or a pressed mouse button.
+
 ### Append-only feeds
 
 Chat and activity logs are pattern A with a bounded query (the last 50 messages).
