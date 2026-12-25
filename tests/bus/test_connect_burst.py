@@ -322,3 +322,37 @@ async def test_a_close_that_never_returns_ends_at_publish_timeout(
 
     # Its socket closed too, though its close was cut off.
     assert await eventually(lambda: seen == ["called", "cancelled", "disconnected"], within=3)
+
+
+@pytest.mark.spec(LIBRARIES)
+@pytest.mark.asyncio
+async def test_a_disconnect_that_never_returns_ends_at_publish_timeout(
+    monkeypatch: pytest.MonkeyPatch, direct: redis.Redis, build: Callable[[str], PubSubBackend], bus_url: str
+) -> None:
+    monkeypatch.setattr(conf, "PUBLISH_TIMEOUT", 0.5)
+    backend = build(bus_url)
+    await backend.subscribe([a_topic()])
+    listener = listener_of(backend)
+    pool = listener.pubsub.connection_pool
+    disconnect = pool.disconnect
+    seen: list[str] = []
+
+    async def hanging(*args: Any, **kwargs: Any) -> None:
+        if seen:
+            await disconnect(*args, **kwargs)
+            return
+        seen.append("called")
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            seen.append("cancelled")
+            # The socket is closed all the same, so the run's ResourceWarning check stays quiet.
+            await disconnect(*args, **kwargs)
+            raise
+
+    monkeypatch.setattr(pool, "disconnect", hanging)
+
+    direct.client_kill_filter(_type="pubsub")
+
+    assert await eventually(lambda: seen == ["called", "cancelled"], within=3)
+    assert await eventually(lambda: listener.live.is_set() and listener.down is None)

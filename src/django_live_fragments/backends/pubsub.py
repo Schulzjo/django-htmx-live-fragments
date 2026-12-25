@@ -575,13 +575,16 @@ class _Listener:
 
     async def _close_lost(self, pubsub: Any) -> None:
         # A close past the deadline is abandoned, but the pool still disconnects, so no
-        # socket is left open; the connection is lost already, so nothing else is missed.
-        with contextlib.suppress(Exception):
-            async with asyncio.timeout(conf.PUBLISH_TIMEOUT):
-                await pubsub.aclose()
-        with contextlib.suppress(Exception):
-            async with asyncio.timeout(conf.PUBLISH_TIMEOUT):
-                await pubsub.connection_pool.disconnect()
+        # socket is left open. A failure here is not logged: `_lose` has logged the loss.
+        # The disconnect also runs when the task is cancelled, as its event loop closes.
+        try:
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(conf.PUBLISH_TIMEOUT):
+                    await pubsub.aclose()
+        finally:
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(conf.PUBLISH_TIMEOUT):
+                    await pubsub.connection_pool.disconnect()
 
     def _now_live(self, *, reconnect: bool) -> None:
         if reconnect:
