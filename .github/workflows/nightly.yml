@@ -1,7 +1,8 @@
 name: nightly
 
 # The state machine against PubSubBackend on Redis, with the `nightly` Hypothesis profile's
-# budget (docs/spec/acceptance.md#randomised-state-testing). A schedule runs only from the
+# budget (docs/spec/acceptance.md#randomised-state-testing), and pip-audit on the locked
+# dependencies, so a vulnerability published after the lock was written shows. A schedule runs only from the
 # default branch, so a pull request that changes this file runs it too.
 on:
   schedule:
@@ -40,3 +41,23 @@ jobs:
       - run: >-
           uv run --no-sync pytest -m bus tests/bus/test_bus_state_machine.py --durations=10
           --hypothesis-profile=nightly --hypothesis-seed=${{ github.run_id }}
+
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.14"
+      # Every group of the lock, hashed, so pip-audit checks exactly what uv installs
+      # without resolving anything itself. pip-audit skips a pin whose marker doesn't match
+      # the runner, such as `sys_platform == 'win32'`, so the markers are stripped first, and
+      # the step fails if the export is empty or a marker survives. `shell: bash` adds pipefail.
+      - shell: bash
+        run: |
+          uv export --locked --all-groups --no-emit-project \
+            | sed 's/ ;[^\\]*\\$/ \\/' > requirements-audit.txt
+          test -s requirements-audit.txt
+          if grep -q ';' requirements-audit.txt; then exit 1; fi
+      - run: uvx --from 'pip-audit==2.10.1' pip-audit --strict --disable-pip -r requirements-audit.txt
