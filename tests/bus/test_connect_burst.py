@@ -309,7 +309,16 @@ async def test_a_close_that_never_returns_ends_at_publish_timeout(
     backend = build(bus_url)
     await backend.subscribe([a_topic()])
     seen = hang_first_close(backend, monkeypatch)
+    pool = listener_of(backend).pubsub.connection_pool
+    disconnect = pool.disconnect
+
+    async def recorded(*args: Any, **kwargs: Any) -> None:
+        seen.append("disconnected")
+        await disconnect(*args, **kwargs)
+
+    monkeypatch.setattr(pool, "disconnect", recorded)
 
     direct.client_kill_filter(_type="pubsub")
 
-    assert await eventually(lambda: seen == ["called", "cancelled"], within=3)
+    # Its socket closed too, though its close was cut off.
+    assert await eventually(lambda: seen == ["called", "cancelled", "disconnected"], within=3)
