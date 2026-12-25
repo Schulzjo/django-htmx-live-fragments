@@ -305,7 +305,7 @@ def test_a_set_change_while_a_reopen_is_pending_opens_at_once_and_the_timer_open
     html = render_probe(probes.page, x)
 
     insert(probes.page, html)
-    # Past the fragment set's 50 ms debounce, far short of the reopen's 10 s.
+    # Past the fragment set's 50 ms wait, far short of the reopen's 10 s.
     probes.page.clock.run_for(100)
     found = opened(probes.page, 1)
     at_change = found[1]["created"] - found[0]["refused"]

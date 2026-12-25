@@ -44,7 +44,7 @@ PROMPT_MS = 3000
 HELD_MS = 5000
 # The client's timer, after which it ends a refresh's wait itself (client.md#refreshing).
 TIMER_MS = 30_000
-# Five times the client's 50 ms debounce of a change to the page's fragments: by then a
+# Five times the client's 50 ms wait after a change to the page's fragments: by then a
 # handover it asks for has made its new stream, even with the page's timers running late.
 SETTLED_MS = 250
 
@@ -358,11 +358,11 @@ def audit(page: Page) -> None:
     no fragment is left (docs/spec/client.md#subscribing), and never two refreshes of one ref in
     flight at once (docs/spec/client.md#refreshing). A refresh of a ref sends one request per
     wrapper of it, so a ref on the page twice has two at once. A change to the page's fragments
-    reaches the stream after the client's 50 ms debounce and a handover, whose stream a loaded
+    reaches the stream after the client's 50 ms wait and a handover, whose stream a loaded
     runner can take seconds to open, so the count is given that long to settle.
 
     The count is read once the page has gone `SETTLED_MS` without a change, in the same read
-    that checks it: a change just before would still be in the debounce, and a handover it
+    that checks it: a change just before would still be in that wait, and a handover it
     asks for keeps the old stream open next to the new one until that one opens."""
     state = """(settled) => {
       const found = {
