@@ -234,6 +234,50 @@ def delete_card(card):
 pattern A, `edit_card` always publishes `board_cards` too, because the list renders the
 content.
 
+## Replacing polling
+
+`refresh()` replaces polling wherever code knows that something changed. Three things that a
+poll covered without anyone noticing have no such moment:
+
+- **text that depends on the time**, such as "taking longer than expected" after five minutes;
+- **a worker that was killed**, and so never calls `refresh()`: the page would say "running"
+  until it is reloaded;
+- **progress written during an open transaction**, whose `refresh()` calls wait for the commit
+  ([publishing.md](publishing.md#refreshtopic-str-using-str--none--none---none)).
+
+For these, the template says after how many seconds its content stops being true, and a script
+refreshes the fragment once at that moment:
+
+```django
+{# imports/_status.html #}
+{% if job.running %}
+  <p data-refresh-in="{{ next_look }}">
+    {% if job.overdue %}Taking longer than expected{% else %}File {{ job.done }} of {{ job.total }}{% endif %}
+  </p>
+{% else %}
+  <p>Finished</p>
+{% endif %}
+```
+
+```js
+// Once in the app's own JS: first paint and every swap.
+htmx.onLoad((root) => {
+  for (const el of root.querySelectorAll("[data-refresh-in]")) {
+    setTimeout(() => {
+      if (el.isConnected) htmx.trigger(el, "lf:refresh");
+    }, Number(el.dataset.refreshIn) * 1000);
+  }
+});
+```
+
+`context()` chooses `next_look`: the seconds until the text changes, or `1` while progress comes
+from inside a transaction. Each answer brings the next time or none, so the refreshes end with
+the job. A publish still refreshes the fragment at once, and the timer of an element it replaced
+does nothing. The refresh is one by hand, so it swaps even if `version()` is unchanged
+([client.md](client.md#refreshing), "by hand").
+
+**Why:** [`refresh()` is the only publishing call](../decisions/2026-11-07-refresh-is-the-only-publishing-call.md)
+
 ## Client-side widgets
 
 **A refresh replaces everything inside the fragment, including state that exists only in

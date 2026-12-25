@@ -26,6 +26,11 @@ the backstop for anything the `except` doesn't reach.
 **After commit**, because a browser told earlier would re-fetch before the new row is
 visible, render the *old* state, and never be told again.
 
+**Progress inside a transaction doesn't show.** A job that does all its work in one transaction
+and keeps "file 3 of 12" outside the database, in Redis, has every `refresh()` sent together at
+the end. Show such progress with a timed refresh
+([recipes.md](recipes.md#replacing-polling)).
+
 **A failed send never fails the request:** the write stands and the failure is logged.
 
 - If the bus was down for everyone, every worker's listener reconnects and sends

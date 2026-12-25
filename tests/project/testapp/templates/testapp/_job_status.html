@@ -1,0 +1,7 @@
+{% if job.running %}
+  <p data-refresh-in="{{ next_look }}">
+    {% if job.overdue %}Taking longer than expected{% else %}File {{ job.done }} of {{ job.total }}{% endif %}
+  </p>
+{% else %}
+  <p>Finished</p>
+{% endif %}

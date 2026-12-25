@@ -1,6 +1,6 @@
 # `refresh()` is the only publishing call, always deferred to commit with `robust=True`
 
-Status: accepted · Supersedes: — · Superseded by: — · Revisit: —
+Status: accepted · Supersedes: — · Superseded by: — · Revisit: an app whose progress a timed refresh doesn't serve
 
 ## Context
 
@@ -27,7 +27,10 @@ messages, each waiting out its deadline on a stalled bus.
 
 - **Two functions, an immediate `publish()` and a deferred `publish_after_commit()`.** The
   unsafe one has the shorter name, and the deferred one already runs immediately when no
-  transaction is open, which covers the immediate one's only use.
+  transaction is open, which covers nearly every use of the immediate one. What is left is
+  state kept outside the database and written during an open transaction, such as a job's
+  progress. A timed refresh shows that, and an immediate publish can still be added without
+  breaking anything.
 - **A helper that publishes from `post_save`/`post_delete`.** A second publishing mechanism
   with its own vocabulary, whose documentation is mostly the writes it can't see
   (`QuerySet.update()`, `bulk_create()`, raw SQL, fast-path cascade deletes). Used next to

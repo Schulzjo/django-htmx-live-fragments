@@ -1,12 +1,16 @@
 import time
 
 from django.db import transaction
+from django.db.models import F
 from django.db.models import QuerySet
 
 from django_live_fragments import refresh
+from tests.project.testapp import jobs
+from tests.project.testapp.models import Job
 from tests.project.testapp.models import Note
 from tests.project.testapp.models import Room
 from tests.project.testapp.models import Sale
+from tests.project.testapp.topics import job_topic
 from tests.project.testapp.topics import note_topic
 from tests.project.testapp.topics import probe_topic
 from tests.project.testapp.topics import room_topic
@@ -55,3 +59,39 @@ def record_sale(report: str, total: int) -> None:
 def sales_totals(report: str) -> list[int]:
     """The report's totals, in the order they were recorded."""
     return list(Sale.objects.filter(report=report).order_by("pk").values_list("total", flat=True))
+
+
+def start_job(key: str, total: int, expected: float) -> None:
+    with transaction.atomic():
+        Job.objects.create(key=key, total=total, expected=expected)
+        refresh(job_topic(key))
+
+
+def run_job(key: str) -> None:
+    """Runs the job in one transaction, writing its progress outside the database and
+    refreshing its topic at each file; a test lets it take each step after the first."""
+    try:
+        with transaction.atomic():
+            job = Job.objects.get(key=key)
+            for done in range(1, job.total + 1):
+                jobs.progress[key] = done
+                refresh(job_topic(key))
+                if not jobs.steps(key).acquire(timeout=jobs.STEP_TIMEOUT):
+                    raise TimeoutError(key)
+            job.finished = True
+            job.save(update_fields=["finished"])
+    finally:
+        jobs.progress.pop(key, None)
+
+
+def finish_job(key: str) -> None:
+    with transaction.atomic():
+        Job.objects.filter(key=key).update(finished=True)
+        refresh(job_topic(key))
+
+
+def add_file(key: str) -> None:
+    """The job finds one more file."""
+    with transaction.atomic():
+        Job.objects.filter(key=key).update(total=F("total") + 1)
+        refresh(job_topic(key))
