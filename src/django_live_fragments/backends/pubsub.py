@@ -370,6 +370,8 @@ class _Listener:
         # The tasks that release `sending` for a cancelled subscribe once its batch is confirmed,
         # and those that close a lost connection's PubSub.
         self.releasing: set[asyncio.Task[None]] = set()
+        # The lost connections' PubSubs whose pool hasn't disconnected yet.
+        self.lost: set[Any] = set()
         # Every channel the bus has confirmed on this connection.
         self.subscribed: set[str] = set()
         # Each channel sent and not yet confirmed, and the batches that wait for it: the
@@ -545,6 +547,10 @@ class _Listener:
             self.settled.set()
             self._release_waiters()
             await _close_quietly(self.pubsub)
+            # A close task cancelled before its first step never reaches its own disconnect.
+            for lost in list(self.lost):
+                with contextlib.suppress(Exception):
+                    await lost.connection_pool.disconnect()
             # A client handed its pool leaves the pool's connections open when it closes.
             await self.commands.connection_pool.disconnect()
             await self.connecting.connection_pool.disconnect()
@@ -569,6 +575,7 @@ class _Listener:
         old, self.pubsub = self.pubsub, self._new_pubsub()
         self.settled.set()
         # Apart from the next attempt: a close may wait for data the lost connection never sends.
+        self.lost.add(old)
         task = self.loop.create_task(self._close_lost(old))
         self.releasing.add(task)
         task.add_done_callback(self.releasing.discard)
@@ -585,6 +592,7 @@ class _Listener:
             with contextlib.suppress(Exception):
                 async with asyncio.timeout(conf.PUBLISH_TIMEOUT):
                     await pubsub.connection_pool.disconnect()
+            self.lost.discard(pubsub)
 
     def _now_live(self, *, reconnect: bool) -> None:
         if reconnect:
