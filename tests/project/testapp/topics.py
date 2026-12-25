@@ -20,3 +20,7 @@ def sales_topic(report: str) -> str:
 
 def job_topic(key: str) -> str:
     return f"job:{key}"
+
+
+def orders_of(pk: int) -> str:
+    return f"orders:{pk}"
