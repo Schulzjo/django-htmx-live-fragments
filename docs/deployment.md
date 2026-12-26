@@ -100,6 +100,16 @@ Catch-up reads many keys in one `MGET`, which a Valkey or Redis Cluster refuses 
 keys live on different nodes. Use a single server (with a replica for failover, if you
 like).
 
+### A bus far away
+
+Keep the bus close to the workers. A bus in another region, or behind a slow proxy, costs
+every new stream its round trip three times: the `SUBSCRIBE` in flight when it arrives, its
+own, which carries the topics of every connect that waited with it, and its two reads on ten
+command connections. So a worker opens about 5 ÷ the round trip in seconds streams a second:
+250 at 20 ms, 25 at 200 ms. A burst that needs longer than `CONNECT_TIMEOUT` (5 s), such as
+every tab of a worker reconnecting at once, gets 503 for the rest, and those tabs reopen
+([backends.md](spec/backends.md#what-a-backend-does), "the limits").
+
 ## uvicorn
 
 ```bash

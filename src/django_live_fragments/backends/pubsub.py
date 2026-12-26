@@ -252,7 +252,7 @@ class PubSubBackend(Backend):
         listener.add(subscription)
         try:
             await listener.until_live()
-            await listener.subscribe(list(subscription.channels))
+            await listener.subscribe()
         except BaseException:
             listener.forget(subscription)
             raise
@@ -367,8 +367,11 @@ class _Listener:
         # Channels that lost their last subscription, for the task that unsubscribes them.
         self.unused: set[str] = set()
         self.unsubscribing: asyncio.Task[None] | None = None
-        # The tasks that release `sending` for a cancelled subscribe once its batch is confirmed.
+        # The tasks that release `sending` for a cancelled subscribe once its batch is confirmed,
+        # and those that close a lost connection's PubSub.
         self.releasing: set[asyncio.Task[None]] = set()
+        # The lost connections' PubSubs whose pool hasn't disconnected yet.
+        self.lost: set[Any] = set()
         # Every channel the bus has confirmed on this connection.
         self.subscribed: set[str] = set()
         # Each channel sent and not yet confirmed, and the batches that wait for it: the
@@ -376,6 +379,8 @@ class _Listener:
         self.waiting: dict[str, list[tuple[set[str], asyncio.Event]]] = {}
         # One SUBSCRIBE at a time, each held until the bus confirmed it. A channel counts
         # only once confirmed, so a subscribe behind one that was cancelled sends it again.
+        # A channel whose last subscription goes while it is unconfirmed is unsubscribed by
+        # `_unsubscribe`, which takes this lock after the confirmation.
         self.sending = asyncio.Lock()
         # When each PING not yet answered was sent.
         self.pings: collections.deque[int] = collections.deque()
@@ -440,16 +445,16 @@ class _Listener:
         if not self.live.is_set():
             raise self._not_connected()
 
-    async def subscribe(self, channels: list[str]) -> None:
-        """Subscribe `channels` on the live connection; return once the bus confirmed them."""
+    async def subscribe(self) -> None:
+        """Subscribe every channel served on the live connection; return once the bus confirmed them."""
 
         async def confirmed(done: asyncio.Event) -> None:
             await done.wait()
 
-        await self._subscribe(channels, confirmed)
+        await self._subscribe(confirmed)
 
     async def _subscribe(
-        self, channels: list[str], confirmed: Callable[[asyncio.Event], Awaitable[None]], *, connecting: bool = False
+        self, confirmed: Callable[[asyncio.Event], Awaitable[None]], *, connecting: bool = False
     ) -> None:
         await self.sending.acquire()
         unconfirmed: asyncio.Event | None = None
@@ -458,7 +463,10 @@ class _Listener:
             if not connecting and not self.live.is_set():
                 # The connection this subscribe waited for was lost meanwhile.
                 raise self._not_connected()  # noqa: TRY301
-            new = [channel for channel in channels if channel not in self.subscribed]
+            # Every channel served and unconfirmed goes, the ones of the connects waiting behind
+            # this one included, which then find theirs confirmed: they share this round trip.
+            # Read now, so a connect that left while waiting is in it no more.
+            new = [channel for channel in self.fan_out if channel not in self.subscribed]
             # The bus queues all of one command's confirmations before it sends the first,
             # and closes a connection whose queue passes its output buffer limit.
             for start in range(0, len(new), conf.SUBSCRIBE_BATCH):
@@ -539,6 +547,10 @@ class _Listener:
             self.settled.set()
             self._release_waiters()
             await _close_quietly(self.pubsub)
+            # A close task cancelled before its first step never reaches its own disconnect.
+            for lost in list(self.lost):
+                with contextlib.suppress(Exception):
+                    await lost.connection_pool.disconnect()
             # A client handed its pool leaves the pool's connections open when it closes.
             await self.commands.connection_pool.disconnect()
             await self.connecting.connection_pool.disconnect()
@@ -562,7 +574,25 @@ class _Listener:
         self.pings.clear()
         old, self.pubsub = self.pubsub, self._new_pubsub()
         self.settled.set()
-        await _close_quietly(old)
+        # Apart from the next attempt: a close may wait for data the lost connection never sends.
+        self.lost.add(old)
+        task = self.loop.create_task(self._close_lost(old))
+        self.releasing.add(task)
+        task.add_done_callback(self.releasing.discard)
+
+    async def _close_lost(self, pubsub: Any) -> None:
+        # A close past the deadline is abandoned, but the pool still disconnects, so no
+        # socket is left open. A failure here is not logged: `_lose` has logged the loss.
+        # The disconnect also runs when the task is cancelled, as its event loop closes.
+        try:
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(conf.PUBLISH_TIMEOUT):
+                    await pubsub.aclose()
+        finally:
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(conf.PUBLISH_TIMEOUT):
+                    await pubsub.connection_pool.disconnect()
+            self.lost.discard(pubsub)
 
     def _now_live(self, *, reconnect: bool) -> None:
         if reconnect:
@@ -597,7 +627,7 @@ class _Listener:
                 self._handle(message)
 
         self.progress = self.loop.time()
-        await self._subscribe(list(self.fan_out), read_until, connecting=True)
+        await self._subscribe(read_until, connecting=True)
         # A bus without the marker lost its data, publish times included, perhaps while no
         # listener was connected to notice (docs/spec/stream.md#stream-lifecycle).
         if await self._command("GET", "lf:alive") is None:
