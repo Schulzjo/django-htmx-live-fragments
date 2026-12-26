@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 from typing import TYPE_CHECKING
 from typing import ClassVar
+from unittest import mock
 
 import hypothesis
 import pytest
@@ -24,6 +25,7 @@ from hypothesis.stateful import precondition
 from hypothesis.stateful import rule
 from hypothesis.stateful import run_state_machine_as_test
 
+from django_live_fragments import conf
 from django_live_fragments import stream
 from django_live_fragments.backends import pubsub
 from django_live_fragments.backends.pubsub import PubSubBackend
@@ -46,6 +48,10 @@ BARRIER = "sm-barrier"
 # Seconds per example the test allows, measured at about 0.15 s, plus time for a shrink.
 SECONDS_PER_EXAMPLE = 1.0
 SHRINK_SECONDS = 120
+# PUBLISH_TIMEOUT here. The machine checks what arrives, not how fast: at the package's 2 s, a
+# longer pause of the server during `settle` fails the example, and Hypothesis's replay, which
+# meets no pause, reports inconsistent data instead.
+PUBLISH_WITHIN = 5 * TIMEOUT
 
 # The active profile's budget: Hypothesis's own in the bus job, `nightly`'s in the nightly workflow.
 SETTINGS = hypothesis.settings(
@@ -167,4 +173,5 @@ def test_the_stream_converges_on_a_bus_under_any_interleaving(bus_url: str, bus_
         url = bus_url
         library = bus_library
 
-    run_state_machine_as_test(OnThisBus, settings=SETTINGS)
+    with mock.patch.object(conf, "PUBLISH_TIMEOUT", PUBLISH_WITHIN):
+        run_state_machine_as_test(OnThisBus, settings=SETTINGS)
