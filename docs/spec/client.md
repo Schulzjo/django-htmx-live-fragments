@@ -71,9 +71,10 @@ Each rule has a name in bold. Other files cite a rule by its group and name.
     is the same. The restored elements are as old as their snapshot and no request the
     client saw rendered them, so only catch-up from their `data-lf-at` brings them
     current. The event only arms the handover; the next DOM change that brings fragment
-    elements in runs it, so `since` is computed from the restored content: with
+    elements in runs it, so `since` is computed from the restored content. With
     `htmx.config.globalViewTransitions` on, htmx 2.0.5 and later fires the event before
-    the swap has run. A restored element marked `data-lf-stale` is refreshed: the
+    the swap has run, however long the transition takes to start: the handover then waits
+    for that swap, and a fragment that arrives before it doesn't count as restored. A restored element marked `data-lf-stale` is refreshed: the
     snapshot kept the mark, and nothing guarantees a retry is still pending for it.
 
 **Why:** [the wire carries refs](../decisions/2026-11-07-the-wire-carries-refs.md), [the client keeps the stream URL short](../decisions/2026-11-07-the-client-keeps-the-stream-url-short.md)
@@ -536,7 +537,9 @@ them:
   `data-lf-at` they were rendered with. The restored content is in the DOM when the event
   fires, except with `htmx.config.globalViewTransitions = true` on htmx 2.0.5 and later,
   where it arrives as a DOM change after the event ([subscribing](#subscribing),
-  "fragment set");
+  "fragment set"). There `htmx:beforeTransition` fires on the history element right before
+  the event, and `htmx:afterSwap` on it once the content is in, both without the `xhr` in
+  `detail` that a request's swap has;
 - a wrapper that is a `<tr>` inside a `<tbody>`, or an `<li>` inside a `<ul>`, is swapped
   in place by an `outerHTML` swap ([fragments.md](fragments.md#livefragment), `tag`);
 - nested fragments survive a container swap;

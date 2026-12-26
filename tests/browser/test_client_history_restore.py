@@ -61,6 +61,16 @@ APP_CHANGES = {
     ),
     "no fragment": "document.body.append(document.createElement('p'));",
 }
+# A view transition whose swap starts `ms` late, as on a slow device; without view transitions
+# in the browser, htmx swaps at once.
+SLOW_TRANSITION = """((ms) => {
+  const start = document.startViewTransition;
+  if (!start) return;
+  document.startViewTransition = (swap) => start.call(document, async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    return swap();
+  });
+})(%d);"""
 
 
 @pytest.fixture(scope="module")
@@ -110,10 +120,14 @@ def on_page(page: Page, *, a: bool) -> None:
 
 
 def leave_publish_and_come_back(
-    page: Page, url: str, pk: str, config: str, before_back: Callable[[], None] = lambda: None
+    page: Page,
+    url: str,
+    pk: str,
+    config: str,
+    go_back: Callable[[], object] | None = None,
 ) -> str:
     """Opens A, runs `config` there, goes to B, renames the note and sees B's card refreshed,
-    runs `before_back`, then goes back to A. Returns the new title."""
+    then goes back to A, by `go_back` if given. Returns the new title."""
     Probes(page, url)
     page.add_init_script(NO_JITTER)
     page.goto(url + live_path(pk, link=live_path(pk)))
@@ -126,8 +140,7 @@ def leave_publish_and_come_back(
     until_shown(page, pk, title)
     # The same fragment on B: nothing was handed over.
     assert len(streams(page)) == 1
-    before_back()
-    page.go_back()
+    (go_back or page.go_back)()
     on_page(page, a=True)
     return title
 
@@ -196,6 +209,86 @@ def test_a_change_between_the_restore_event_and_its_swap_still_hands_over(
 
 
 @pytest.mark.spec(SUBSCRIBING)
+@pytest.mark.spec(RECONNECTING)
+@pytest.mark.required("history restore")
+@pytest.mark.parametrize(
+    "swap_after",
+    [pytest.param(40, id="a run due before the swap"), pytest.param(120, id="a swap later than a run")],
+)
+def test_a_fragment_that_arrives_before_a_slow_restore_does_not_pass_for_the_restored_one(
+    audited: Page, beating: str, swap_after: int
+) -> None:
+    """The client reads the fragment set between the event and the swap: at 40 ms because a
+    change just before going back started its 50 ms, at 120 ms because the swap takes longer."""
+    page = audited
+    pk = new_note(page, beating)
+    listen = f"document.addEventListener('htmx:historyRestore', () => {{ {APP_CHANGES['a fragment swapped in']} }});"
+
+    def change_just_before() -> None:
+        page.evaluate(
+            """() => new Promise((resolve) => {
+              document.body.append(document.createElement('p'));
+              setTimeout(() => { history.back(); resolve(); }, 30);
+            })"""
+        )
+
+    title = leave_publish_and_come_back(
+        page,
+        beating,
+        pk,
+        VIEW_TRANSITIONS + SLOW_TRANSITION % swap_after + RENDERED + listen,
+        go_back=change_just_before,
+    )
+    until_shown(page, pk, title)
+    found = opened(page, 2)
+
+    assert len(found) == len(["A and B", "the handover after the restore"])
+    assert since_of(found[1]) == int(page.evaluate("lfRendered"))
+
+
+@pytest.mark.spec(SUBSCRIBING)
+def test_two_restores_at_once_end_current(audited: Page, beating: str) -> None:
+    # From B back to A2 and at once to A1, whose swap comes long after A2's: a run between the
+    # two swaps doesn't take A1's fragment for one the client saw rendered.
+    page = audited
+    pk = new_note(page, beating)
+    a2 = live_path(pk, link=live_path(pk))
+    a1 = live_path(pk, link=a2)
+    slow = """
+      window.waits = [];
+      const start = document.startViewTransition;
+      if (start) document.startViewTransition = (swap) => start.call(document, async () => {
+        await new Promise((resolve) => setTimeout(resolve, waits.shift() ?? 0));
+        return swap();
+      });
+    """
+    Probes(page, beating)
+    page.add_init_script(NO_JITTER)
+    page.goto(beating + a1)
+    opened(page, 1)
+    page.evaluate(VIEW_TRANSITIONS + slow)
+    links = "(href) => (document.getElementById('link')?.getAttribute('href') ?? null) === href"
+    page.click("#link")
+    page.wait_for_function(links, arg=live_path(pk), timeout=SCRIPT_MS)
+    page.click("#link")
+    on_page(page, a=False)
+    title = rename(page, beating, pk)
+    until_shown(page, pk, title)
+
+    page.evaluate(
+        """async () => {
+          waits.push(40, 400);
+          const popped = new Promise((resolve) => addEventListener('popstate', resolve, { once: true }));
+          history.back();
+          await popped;
+          history.back();
+        }"""
+    )
+    page.wait_for_function(links, arg=a2, timeout=SCRIPT_MS)
+    until_shown(page, pk, title)
+
+
+@pytest.mark.spec(SUBSCRIBING)
 def test_a_restored_wrapper_that_is_a_child_of_the_history_element_hands_over(audited: Page, beating: str) -> None:
     page = audited
     pk = new_note(page, beating)
@@ -244,10 +337,11 @@ def test_a_restore_whose_handover_is_refused_reopens_from_the_restored_elements(
     pk = new_note(page, beating)
     held = Streams(page)
 
-    def hold() -> None:
+    def hold_and_go_back() -> None:
         held.holding = True
+        page.go_back()
 
-    title = leave_publish_and_come_back(page, beating, pk, RENDERED, before_back=hold)
+    title = leave_publish_and_come_back(page, beating, pk, RENDERED, go_back=hold_and_go_back)
     held.wait()
     # The old stream, still open, has moved the last id past the restored card's render.
     held.refuse()

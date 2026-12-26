@@ -777,10 +777,12 @@
 
   // A history restore brings back elements as old as their snapshot, which no request the
   // client saw rendered. `htmx:historyRestore` arms the handover, and the next DOM change that
-  // brings fragment elements in runs it, with them: with view transitions, htmx 2.0.5 and
-  // later fire the event before the swap.
+  // brings fragment elements in runs it, with them. With view transitions, htmx 2.0.5 and
+  // later fire the event before the swap: `due` counts the restores whose swap is still to
+  // come, and what arrives before the last of them isn't restored content.
   let restoring = false;
   let restored = new Set();
+  let due = 0;
   const arrived = (records) =>
     records.flatMap((record) =>
       [...record.addedNodes]
@@ -928,9 +930,9 @@
     }
     let reading = null;
     new MutationObserver((records) => {
-      // Once armed, every wrapper that arrives before the run counts as restored: a view
-      // transition's swap can come after the change that spent the arming.
-      if (restoring || restored.size) {
+      // Once a restore's swap is in, every wrapper that arrives before the run counts as
+      // restored: the app may replace a restored one at once.
+      if ((restoring && !due) || restored.size) {
         const found = arrived(records);
         if (found.length) restoring = false;
         for (const el of found) restored.add(el);
@@ -944,10 +946,41 @@
         }, 50);
       }
     }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-lf-gone"] });
+    // A restore's swap has no request in its events, unlike a boosted link's, which also swaps
+    // the history element.
+    const swapsHistory = (event) =>
+      !event.detail?.xhr &&
+      event.target === (document.querySelector("[hx-history-elt],[data-hx-history-elt]") ?? document.body);
+    // Whether the swap that htmx announces a restore for, later in the same task, is under way.
+    let transition = false;
+    document.addEventListener(
+      "htmx:beforeTransition",
+      (event) => {
+        if (!swapsHistory(event)) return;
+        transition = true;
+        queueMicrotask(() => {
+          transition = false;
+        });
+      },
+      true,
+    );
+    document.addEventListener(
+      "htmx:afterSwap",
+      (event) => {
+        if (!swapsHistory(event)) return;
+        // Without a transition after all (no support, or a listener prevented it), the swap
+        // comes before the event.
+        if (transition) transition = false;
+        else if (due) due -= 1;
+      },
+      true,
+    );
     document.addEventListener(
       "htmx:historyRestore",
       () => {
         restoring = true;
+        if (transition) due += 1;
+        transition = false;
       },
       true,
     );
