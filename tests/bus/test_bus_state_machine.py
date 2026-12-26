@@ -48,9 +48,9 @@ BARRIER = "sm-barrier"
 # Seconds per example the test allows, measured at about 0.15 s, plus time for a shrink.
 SECONDS_PER_EXAMPLE = 1.0
 SHRINK_SECONDS = 120
-# PUBLISH_TIMEOUT here. The machine checks what arrives, not how fast: at the package's 2 s, a
-# longer pause of the server during `settle` fails the example, and Hypothesis's replay, which
-# meets no pause, reports inconsistent data instead.
+# PUBLISH_TIMEOUT here. The machine checks that every publish the bus takes arrives, not how fast.
+# At the package's 2 s, a longer pause of the server ends a publish, as it should: `refresh()`
+# logs it and the refresh may be lost, which the machine takes for a fault.
 PUBLISH_WITHIN = 5 * TIMEOUT
 
 # The active profile's budget: Hypothesis's own in the bus job, `nightly`'s in the nightly workflow.
