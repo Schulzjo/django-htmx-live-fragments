@@ -320,13 +320,14 @@ strips `name` attributes, and `id` from `<object>` (or drops `<object>` elements
 
 A stream rotates after `STREAM_MAX_AGE` seconds, randomised by ±20%, and the server closes
 it 10 s after asking the browser to rotate. So a stream lasts at most `STREAM_MAX_AGE` ×
-1.2 + 10 s: 1,090 s at the default of 900. A platform that ends requests sooner cuts the
-stream off first. The browser reconnects and catches up, so nothing is lost, but every
+1.2 + 10 s: 1,090 s at the default of 900. The platform also counts the connect before it,
+up to 5 s of it on the bus. A platform that ends requests sooner cuts the stream off first.
+The browser reconnects and catches up, so nothing is lost, but every
 tab then reconnects on the platform's schedule rather than a spread-out one, and a revoked
 user keeps the subscription for as long as the platform's timeout rather than the
 package's ([security.md](spec/security.md#trust-model), the revocation bound).
 
-Keep that bound below the platform's request timeout. Cloud Run's defaults to 300 s, so
-there either raise it above 1,090 s or set `STREAM_MAX_AGE` to 240 or less, in
+Keep the two together below the platform's request timeout. Cloud Run's defaults to 300 s,
+so there either raise it to 1,100 s or more, or set `STREAM_MAX_AGE` to 230 or less, in
 `LIVE_FRAGMENTS` ([settings.md](spec/settings.md#settings)). nginx and Caddy end no
 stream that still sends heartbeats.

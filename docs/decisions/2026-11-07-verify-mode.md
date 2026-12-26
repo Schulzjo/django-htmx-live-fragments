@@ -4,9 +4,9 @@ Status: accepted · Supersedes: — · Superseded by: — · Revisit: a false re
 
 ## Context
 
-The package makes one promise: once the system is healthy, every fragment on every open
-page shows the current state within T. Measuring it needs an oracle that knows what a
-fresh render would show. A test harness can be one, because it owns the browser and the
+The package makes one promise: once the system is healthy and a page is visible, every
+fragment on it shows the current state within T. Measuring it needs an oracle that
+knows what a fresh render would show. A test harness can be one, because it owns the browser and the
 fragments, but the release criteria (a field trial, and two deployments for 1.0) need it
 in real projects in production, and the maintainer has no way to learn who runs the
 package. Telemetry that phones home is not
