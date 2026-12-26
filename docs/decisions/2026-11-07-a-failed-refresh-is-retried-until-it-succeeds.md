@@ -9,10 +9,10 @@ timeout. There is nothing to swap in, and nothing says the fragment is gone, so 
 keeps the old content and marks it `data-lf-stale`. Once the system recovers,
 only the client can bring that fragment current: its topic may never be published again,
 the stream is healthy throughout, so no `refresh-all` comes, and verify mode doesn't check
-a stale-marked fragment. Left alone, the package's one promise, that every fragment is
-current within T once the system is healthy, breaks with no sign but the mark. Whatever
-repairs it runs in every tab that shows the fragment, so it must not turn an outage into
-load.
+a stale-marked fragment. Left alone, the package's one promise, that every fragment on a
+visible page is current within T once the system is healthy, breaks with no sign but the
+mark. Whatever repairs it runs in every tab that shows the fragment, so it must not turn an
+outage into load.
 
 ## Decision
 
