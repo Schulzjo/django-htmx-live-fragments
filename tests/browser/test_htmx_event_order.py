@@ -512,6 +512,40 @@ def test_history_restore_reaches_document(probes: Probes, source: str, view_tran
     assert restored == {"atEvent": [None] if late else [rendered], "now": rendered}
 
 
+@pytest.mark.parametrize("source", ["cache", "server"])
+def test_a_late_restore_announces_its_swap(probes: Probes, source: str) -> None:
+    key = probes.new()
+    probes.open(probes.path(f=[key], body="boost", link=probes.path(f=[probes.new()], body="boost")))
+    if probes.htmx_version() < LATE_RESTORE_FROM or not probes.page.evaluate("'startViewTransition' in document"):
+        pytest.skip("the swap has run when the event fires")
+    probes.page.evaluate(VIEW_TRANSITIONS + ("htmx.config.historyCacheSize = 0;" if source == "server" else ""))
+    probes.page.click("#link")
+    probes.page.wait_for_function("(key) => lf.W(key) === null", arg=key)
+    probes.page.evaluate(
+        """(key) => {
+          window.recorded = [];
+          for (const type of ['htmx:beforeTransition', 'htmx:historyRestore', 'htmx:afterSwap']) {
+            document.addEventListener(type, (event) => recorded.push(
+              [type, event.target === document.body, Boolean(event.detail.xhr), lf.W(key) !== null]), true);
+          }
+        }""",
+        key,
+    )
+    probes.page.go_back()
+    probes.page.wait_for_function("() => recorded.some(([type]) => type === 'htmx:afterSwap')")
+
+    # Whether it fires on the history element, whether it has a request, whether the content is in.
+    # The event itself carries the request of a restore from the server.
+    types = [[type_, on_body, shown] for type_, on_body, _, shown in probes.page.evaluate("recorded")]
+    assert types == [
+        ["htmx:beforeTransition", True, False],
+        ["htmx:historyRestore", True, False],
+        ["htmx:afterSwap", True, True],
+    ]
+    swaps = [has_xhr for type_, _, has_xhr, _ in probes.page.evaluate("recorded") if type_ != "htmx:historyRestore"]
+    assert swaps == [False, False]
+
+
 # Where a refresh swaps, and what keeps working after it.
 
 
