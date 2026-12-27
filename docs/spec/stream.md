@@ -128,9 +128,9 @@ refreshes only the refs whose topics were published after `since` minus
   each row are in [client.md](client.md#reconnecting) and
   [client.md](client.md#unsubscribed-refs).
 - **† While an element on the page is new, `since` is as for a changed fragment set
-  (\*).** An element stays new until a stream whose URL was built with it has opened, so
-  `since` still reaches back to the elements of a refused handover, or to a skipped ref
-  that came back and waits for its handover.
+  (\*).** An element stays new until a stream whose URL was built while it was on the
+  page has opened, so `since` still reaches back to the elements of a refused handover, or
+  to a skipped ref that came back and waits for its handover.
 - **Every row that resumes from an `id` also refreshes some refs again.** Catch-up
   subtracts `CATCH_UP_MARGIN` from `since`, and an id lags the clock by up to
   `LIVENESS_INTERVAL` ([wire-format.md](wire-format.md#time)), so such a connect also

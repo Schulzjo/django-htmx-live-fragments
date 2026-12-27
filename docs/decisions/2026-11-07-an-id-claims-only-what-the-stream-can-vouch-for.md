@@ -22,8 +22,9 @@ and every rotation of it becomes a `refresh-all`.
 
 An id claims that everything published before it, to the topics of every ref the stream
 didn't skip, has reached the browser, live or through catch-up. A skipped ref is outside
-the claim: the catch-up frame sends the client to fetch it, and the fetch removes it, or
-swaps it in and a handover then resumes from that fetch. So an id is never later than what the stream can vouch for:
+the claim: the catch-up frame, or the `refresh-all` that replaces it, sends the client to
+fetch it, and the fetch removes it, or swaps it in and a handover then resumes from that
+fetch. So an id is never later than what the stream can vouch for:
 
 - **The first frame** precedes the warning and catch-up frames, so its id is the connect's
   own `since` (`0` when that is missing or malformed): until the catch-up frame arrives,
@@ -36,9 +37,10 @@ swaps it in and a handover then resumes from that fetch. So an id is never later
   and still waits in the queue behind the frame. While the bus doesn't answer,
   the confirmed time stops, and so do the ids of every stream on that worker.
 - **While a ref is unsubscribed because its code raised at connect**, every later frame
-  repeats the **connect's confirmed time**. The catch-up frame sends the client to fetch
-  that ref at once, and the fetch reads the database after that moment, so the next
-  connect's catch-up, from that id, covers every publish the fetched content doesn't show.
+  repeats the **connect's confirmed time**. The catch-up frame, or the `refresh-all`
+  that replaces it, sends the client to fetch that ref at once, and the fetch reads the
+  database after that moment, so the next connect's catch-up, from that id, covers
+  every publish the fetched content doesn't show.
 
 `Backend.confirmed_time()` provides the confirmed time. `MemoryBackend` has no bus to lose,
 so its confirmed time is the current time.

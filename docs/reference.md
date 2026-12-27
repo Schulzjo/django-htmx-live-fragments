@@ -83,7 +83,7 @@ raises `ImproperlyConfigured` naming the key; a key the package doesn't read is 
 | `BACKEND` | `"django_live_fragments.backends.memory.MemoryBackend"` | the backend's dotted path |
 | `BACKEND_URL` | `"valkey://localhost:6379/0"` | the bus, read by `PubSubBackend` only: `valkey://`, `valkeys://`, `redis://`, `rediss://` or `unix://` |
 | `HEARTBEAT_SECONDS` | `25` | seconds between the stream's heartbeats, positive and finite; keep it below every proxy's idle timeout |
-| `STREAM_MAX_AGE` | `900` | seconds before a planned rotation, randomised ±20%, more than twice `HEARTBEAT_SECONDS`. A stream lasts at most [the revocation bound](spec/security.md#trust-model), `STREAM_MAX_AGE` + 20% + 10 s, which must stay below your platform's request timeout: on Cloud Run, whose default is 300 s, raise the timeout above 1,090 s or set `STREAM_MAX_AGE` to 240 or less ([deployment.md](deployment.md)) |
+| `STREAM_MAX_AGE` | `900` | seconds before a planned rotation, randomised ±20%, more than twice `HEARTBEAT_SECONDS`. A stream's request lasts its connect plus at most [the revocation bound](spec/security.md#trust-model), `STREAM_MAX_AGE` + 20% + 10 s, and must end within your platform's request timeout: on Cloud Run, whose default is 300 s, raise the timeout to 1,100 s or more, or set `STREAM_MAX_AGE` to 230 or less ([deployment.md](deployment.md)) |
 
 ## Module constants
 

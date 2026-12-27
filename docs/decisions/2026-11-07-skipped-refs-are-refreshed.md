@@ -67,7 +67,7 @@ counts as new, so the new stream catches up from the moment that refresh was fet
   publish in between: within 10 s the first time, and later, up to 5 minutes, while
   skipped refs keep coming back on consecutive streams.
 - The warning frame carries a third key. It names only refs the browser sent, so it tells
-  a forged request nothing the catch-up frame doesn't.
+  a forged request nothing the refresh view doesn't already answer.
 - A fragment whose `allowed()` is false for the stream and true for the refresh view costs
   its page one connect per retry, slowing to one every 5 minutes.
 

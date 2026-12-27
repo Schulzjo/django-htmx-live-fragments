@@ -94,6 +94,11 @@ def blocks(info: str) -> list[str]:
     return found
 
 
+def _rows(path: Path, name: str) -> list[str]:
+    """The table rows of a Markdown file whose first cell is `name`."""
+    return [line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(f"| {name} |")]
+
+
 def _section(path: Path, heading: str) -> str:
     """The text of the `## heading` section of a Markdown file."""
     text = path.read_text(encoding="utf-8")
@@ -168,14 +173,20 @@ def test_the_docs_say_how_the_proxy_serves_static_files(proxy: str, snippet: str
 def test_the_lifetime_of_a_stream_in_the_docs_follows_the_default() -> None:
     longest = conf.Settings().STREAM_MAX_AGE * stream.ROTATE_SPREAD[1] + stream.ROTATE_GRACE
 
-    # Cloud Run's request timeout, and the largest STREAM_MAX_AGE, in tens, whose streams end within it.
+    # Cloud Run's request timeout, which counts the connect too. In tens: the least timeout that
+    # outlasts the default's streams, and the largest STREAM_MAX_AGE whose streams end within it.
     cloud_run = 300
-    fits = math.floor((cloud_run - stream.ROTATE_GRACE) / stream.ROTATE_SPREAD[1] / 10) * 10
-    text = _section(PAGE, "`STREAM_MAX_AGE` and the platform's request timeout")
+    enough = math.ceil((longest + conf.CONNECT_TIMEOUT) / 10) * 10
+    fits = math.floor((cloud_run - conf.CONNECT_TIMEOUT - stream.ROTATE_GRACE) / stream.ROTATE_SPREAD[1] / 10) * 10
+    page = " ".join(_section(PAGE, "`STREAM_MAX_AGE` and the platform's request timeout").split())
+    (spec,) = _rows(SPEC / "settings.md", "`STREAM_MAX_AGE`")
+    (reference,) = _rows(ROOT / "docs" / "reference.md", "`STREAM_MAX_AGE`")
 
-    assert f"{longest:,.0f} s" in text
-    assert f"Cloud Run's defaults to {cloud_run} s" in text
-    assert f"set `STREAM_MAX_AGE` to {fits} or less" in text
+    assert f"{longest:,.0f} s" in page
+    for text in (page, spec, reference):
+        assert f"{cloud_run} s" in text
+        assert f"to {enough:,} s or more" in text
+        assert f"`STREAM_MAX_AGE` to {fits} or less" in text
 
 
 @pytest.mark.spec(DEPLOYMENT)

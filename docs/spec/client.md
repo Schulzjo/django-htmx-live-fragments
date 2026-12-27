@@ -319,9 +319,11 @@ sends with `LF-Response: 1` ([fragments.md](fragments.md#the-refresh-view)).
   | reopens after a refusal or a back/forward cache restore, replaces a silent stream, rotates, retries failed refs, or follows a change that only removed fragments, while no element on the page is new | the last `id` |
   | opens while an element on the page is new: after a change that added elements, or after the stream that was to cover them was refused | the smallest `data-lf-at` among the new elements; or the last `id`, if that is older and an element that is not new remains on the page |
 
-  - **The last `id`** is the `id` of the last event received, except that a stream's
-    `open` sets it to that stream's `since`, the id its first frame will carry. `open` can
-    come before any frame (Chromium and WebKit fire it on the headers), and the elements
+  - **The last `id`** is the `id` of the last event received, except that the first `open`
+    of each stream the client creates sets it to that stream's `since`, the id its first
+    frame will carry. EventSource's own reconnect leaves it as it is: it sends the last `id`
+    as `Last-Event-ID`, which its first frame then carries. `open` can come before any
+    frame (Chromium and WebKit fire it on the headers), and the elements
     stop being new then; a stream that dies before its first frame is resumed from what it
     was opened for, not from the old stream's id, which says nothing about its new
     elements.
