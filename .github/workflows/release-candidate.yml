@@ -2,11 +2,15 @@ name: release-candidate
 
 # The wheel as a user gets it (docs/spec/acceptance.md#packaging-and-documentation): built,
 # published to TestPyPI, downloaded back, and run through the README's quick start in a
-# fresh project. Run by hand for each release candidate, from the commit to release: TestPyPI
-# refuses a version it already has, so each run needs a new `__version__`.
+# fresh project. The same files then go to PyPI, once the maintainer approves; a rejection
+# leaves the version on TestPyPI only. Run by hand for each version, a candidate or a final
+# one, from the commit to release: TestPyPI refuses a version it already has, so each run
+# needs a new `__version__`.
 #
-# Publishing uses trusted publishing: TestPyPI's project must name this repository, this
-# workflow file and the environment `testpypi` as a trusted publisher.
+# Publishing uses trusted publishing: the project on TestPyPI and on PyPI must each name this
+# repository, this workflow file and the environment, `testpypi` or `pypi`, as a trusted
+# publisher. The approval is a rule of the environment, set on GitHub: an environment that
+# doesn't exist is created without one, and the job then runs unasked.
 on:
   workflow_dispatch:
 
@@ -15,7 +19,8 @@ permissions:
 
 jobs:
   # Everything that runs the project's code or fetches a tool unpinned runs here, without the
-  # OIDC token: only `publish` can mint one, and it runs nothing but the upload.
+  # OIDC token: only the two publishing jobs can mint one, and they run nothing but the upload
+  # and the comparison before PyPI's.
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -23,6 +28,7 @@ jobs:
       wheel: ${{ steps.built.outputs.wheel }}
       sha256: ${{ steps.built.outputs.sha256 }}
       version: ${{ steps.built.outputs.version }}
+      sums: ${{ steps.built.outputs.sums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -35,6 +41,11 @@ jobs:
           echo "wheel=$wheel" >> "$GITHUB_OUTPUT"
           echo "sha256=$(sha256sum "dist/$wheel" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "version=$(echo "$wheel" | cut -d- -f2)" >> "$GITHUB_OUTPUT"
+          {
+            echo "sums<<EOF"
+            (cd dist && sha256sum *)
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -99,3 +110,28 @@ jobs:
         run: uv run --no-project --python 3.12 tests/quickstart.py run "from-testpypi/$WHEEL"
       - name: Every release of redis and valkey the extras allow is MIT
         run: uv run --no-project --with packaging python tests/licences.py
+
+  # The files `publish` sent to TestPyPI, with everything pinned as it is there. `install` runs
+  # third-party code, and any job of a run can replace the run's artifact, but not another job's
+  # outputs: the comparison refuses a file changed, added or dropped since `build`.
+  publish-pypi:
+    needs: [build, install]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    env:
+      SUMS: ${{ needs.build.outputs.sums }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          enable-cache: false
+          require-checksums: true
+      - run: diff <(cd dist && sha256sum *) <(printf '%s\n' "$SUMS")
+      - run: uv publish --trusted-publishing always dist/*

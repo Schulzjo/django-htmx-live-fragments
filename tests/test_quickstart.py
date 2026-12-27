@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 import time
 import tomllib
 import zipfile
@@ -22,6 +23,7 @@ import pytest
 from tests import quickstart
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 PACKAGING = "acceptance.md#packaging-and-documentation"
@@ -206,6 +208,16 @@ def test_the_release_candidate_runs_the_checks_on_the_wheel_from_testpypi() -> N
 
 RELEASE = "release-candidate.yml"
 PINNED = re.compile(r"^\S+@[0-9a-f]{40}(?: #.*)?$")
+# The jobs that hold the token, with every command each runs.
+UPLOADS = {
+    "publish": [
+        "run: uv publish --trusted-publishing always --publish-url https://test.pypi.org/legacy/ dist/*",
+    ],
+    "publish-pypi": [
+        "run: diff <(cd dist && sha256sum *) <(printf '%s\\n' \"$SUMS\")",
+        "run: uv publish --trusted-publishing always dist/*",
+    ],
+}
 
 
 def _steps(job: str) -> list[str]:
@@ -214,40 +226,39 @@ def _steps(job: str) -> list[str]:
     return re.split(r"^      - ", steps, flags=re.MULTILINE)[1:]
 
 
-def test_only_the_publishing_job_of_the_release_candidate_holds_the_token() -> None:
+def test_only_the_publishing_jobs_of_the_release_candidate_hold_the_token() -> None:
     text = (WORKFLOWS / RELEASE).read_text(encoding="utf-8")
     jobs = text.split("\njobs:\n", 1)
 
     assert re.search(r"^permissions:\n  contents: read\n\Z", jobs[0], re.MULTILINE)
-    assert text.count("id-token") == 1
-    assert "      id-token: write" in _job(RELEASE, "publish")
+    assert text.count("id-token") == len(UPLOADS)
+    for name in UPLOADS:
+        assert re.search(r"^    permissions:\n      id-token: write\n    \S", _job(RELEASE, name), re.MULTILINE), name
     assert "uv build" in _job(RELEASE, "build")
     # `write-all` grants the token without naming it: every other job inherits `contents: read`.
-    others = [name for name in re.findall(r"^  (\S+):$", jobs[1], re.MULTILINE) if name != "publish"]
+    others = [name for name in re.findall(r"^  (\S+):$", jobs[1], re.MULTILINE) if name not in UPLOADS]
     assert others == ["build", "install"]
     for name in others:
         assert not re.search(r"^    permissions:", _job(RELEASE, name), re.MULTILINE), name
 
 
-def test_the_publishing_job_only_downloads_and_uploads_the_build() -> None:
+@pytest.mark.parametrize("name", UPLOADS)
+def test_a_publishing_job_only_downloads_and_uploads_the_build(name: str) -> None:
     build = _job(RELEASE, "build")
-    publish = _job(RELEASE, "publish")
+    publish = _job(RELEASE, name)
     steps = _steps(publish)
     uses = [m.group(1) for step in steps if (m := re.match(r"uses: (.*)", step))]
-    runs = [step for step in steps if step.startswith("run:")]
+    runs = [step.splitlines()[0] for step in steps if step.startswith("run:")]
     artifact = re.compile(r"^\s+name: (\S+)$", re.MULTILINE)
 
-    assert re.search(r"^    needs: build$", publish, re.MULTILINE)
-    assert len(uses) == len(steps) - 1, "every step but the upload is a pinned action"
+    assert len(uses) + len(runs) == len(steps), "every step is a pinned action or a one-line command"
     assert all(PINNED.match(action) for action in uses), uses
     assert [action.split("@")[0] for action in uses] == ["actions/download-artifact", "astral-sh/setup-uv"]
     setup_uv = steps[1]
     assert re.search(r'^\s+version: "\d+\.\d+\.\d+"$', setup_uv, re.MULTILINE)
     assert re.search(r"^\s+enable-cache: false$", setup_uv, re.MULTILINE)
     assert re.search(r"^\s+require-checksums: true$", setup_uv, re.MULTILINE)
-    assert len(runs) == 1
-    assert runs[0].startswith("run: uv publish --trusted-publishing always ")
-    assert runs[0].rstrip().endswith(" dist/*")
+    assert runs == UPLOADS[name]
     assert not re.search(r"checkout|uvx|pip |uv build|uv run|uv sync", publish)
     assert not re.search(r"^    (container|services):", publish, re.MULTILINE)
     upload = next(step for step in _steps(build) if step.startswith("uses: actions/upload-artifact@"))
@@ -255,6 +266,59 @@ def test_the_publishing_job_only_downloads_and_uploads_the_build() -> None:
     assert artifact.findall(upload) == artifact.findall(steps[0])
     assert re.search(r"^\s+path: dist/$", upload, re.MULTILINE)
     assert re.search(r"^\s+path: dist/$", steps[0], re.MULTILINE)
+
+
+def test_pypi_gets_a_version_only_after_its_install_from_testpypi() -> None:
+    publish = _job(RELEASE, "publish")
+    pypi = _job(RELEASE, "publish-pypi")
+
+    assert re.search(r"^    needs: build$", publish, re.MULTILINE)
+    assert re.search(r"^    environment: testpypi$", publish, re.MULTILINE)
+    assert re.search(r"^    needs: \[build, install\]$", pypi, re.MULTILINE)
+    assert re.search(r"^    environment: pypi$", pypi, re.MULTILINE)
+    # `if: always()` runs a job whose `needs` failed, and `continue-on-error` hides the failure.
+    for name in ("build", "publish", "install", "publish-pypi"):
+        assert not re.search(r"^\s+(- )?(if|continue-on-error):", _job(RELEASE, name), re.MULTILINE), name
+
+
+def _bash(script: str, cwd: Path, **variables: str) -> int:
+    """The exit code of a workflow's `run:` script, under the shell GitHub runs it with."""
+    command = ["bash", "-e", "-c", script]
+    environment = {"PATH": os.environ["PATH"], **variables}
+    return subprocess.run(command, cwd=cwd, env=environment, capture_output=True, check=False).returncode  # noqa: S603
+
+
+def _change(dist: Path) -> None:
+    (dist / "p-1.0.tar.gz").write_text("another sdist")
+
+
+def _add(dist: Path) -> None:
+    (dist / "p-1.0-py2-none-any.whl").write_text("a second wheel")
+
+
+def _drop(dist: Path) -> None:
+    (dist / "p-1.0.tar.gz").unlink()
+
+
+@pytest.mark.parametrize("tamper", [_change, _add, _drop])
+def test_pypi_gets_only_the_files_the_build_job_hashed(tamper: Callable[[Path], None], tmp_path: Path) -> None:
+    build, pypi = _job(RELEASE, "build"), _job(RELEASE, "publish-pypi")
+    assert "      sums: ${{ steps.built.outputs.sums }}\n" in build
+    assert "      SUMS: ${{ needs.build.outputs.sums }}\n" in pypi
+    hashes = next(step for step in _steps(build) if step.startswith("id: built")).split("run: |\n", 1)[1]
+    compare = next(step for step in _steps(pypi) if step.startswith("run:")).splitlines()[0].removeprefix("run: ")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "p-1.0-py3-none-any.whl").write_text("the wheel")
+    (dist / "p-1.0.tar.gz").write_text("the sdist")
+    output = tmp_path / "output"
+
+    assert _bash(textwrap.dedent(hashes), tmp_path, GITHUB_OUTPUT=str(output)) == 0
+    sums = re.search(r"^sums<<EOF\n(.*?)\nEOF$", output.read_text(), re.MULTILINE | re.DOTALL)
+    assert sums
+    assert _bash(compare, tmp_path, SUMS=sums[1]) == 0
+    tamper(dist)
+    assert _bash(compare, tmp_path, SUMS=sums[1]) == 1
 
 
 def test_the_install_job_checks_the_hash_the_build_job_computed() -> None:
