@@ -5,4 +5,4 @@ from django_live_fragments.publishing import refresh
 
 __all__ = ["LiveFragment", "refresh"]
 
-__version__ = "0.1.0rc2"
+__version__ = "0.1.0rc3"
