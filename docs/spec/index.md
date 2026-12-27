@@ -16,7 +16,7 @@ decision shaped ends with a **Why:** line linking it in [`docs/decisions/`](../d
 | [backends.md](backends.md) | the backend interface, the in-memory and pub/sub backends |
 | [settings.md](settings.md) | settings, system checks, exceptions |
 | [security.md](security.md) | the trust model and the attacks it must withstand |
-| [recipes.md](recipes.md) | live lists, client-side widgets, htmx inside a fragment, forms |
+| [recipes.md](recipes.md) | live lists, client-side widgets, htmx inside a fragment, forms, watching verify mode |
 | [acceptance.md](acceptance.md) | what proves a release production-ready, and the tests it requires |
 
 ---

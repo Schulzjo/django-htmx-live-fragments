@@ -159,7 +159,9 @@ operators report them (a pinned GitHub discussion collects the reports).
 
 - **Production-ready:** at least one deployment runs in production with verify mode on
   for **4 weeks** and at least **10,000** checks, with **zero**
-  stale fragments traced to the package. A report traced to a write that doesn't call
+  stale fragments traced to the package. A check counts once the refresh view has answered
+  it with the fragment, as [the recipe](recipes.md#watching-verify-mode-in-production)
+  counts them, also when the client then discards it. A report traced to a write that doesn't call
   `refresh()` doesn't count against it. One traced to the package becomes a
   fault-injection scenario, and the trial restarts.
 - **1.0:** the same evidence from two deployments, at least one not run by the
