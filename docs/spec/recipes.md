@@ -580,3 +580,100 @@ def test_every_fragment_follows_what_it_shows(client, user, board, edit, django_
 The topics are read before the edit, as an open page's stream did. `strip_tags` leaves out the
 wrapper's times and the CSRF token, and with them any change that shows only in an attribute. A
 test like this found five of the seven gaps in an app with 40 fragments.
+
+## Watching verify mode in production
+
+[Verify mode](client.md#verify-mode) reports a stale fragment with `console.error`, in the
+console of whoever has the page open, and doesn't count its checks. To know how often it
+checked and what it found, an app adds three small pieces of its own: a middleware that
+counts, a view that takes a report, and a script that sends it. An app whose error tracking
+already records `console.error` in the browser needs only the first.
+
+```python
+# monitoring.py, in an app of yours
+import logging
+from http import HTTPStatus
+from inspect import iscoroutinefunction
+
+from django.contrib.auth.decorators import login_required
+from django.http import HttpResponse
+from django.utils.decorators import sync_and_async_middleware
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+
+logger = logging.getLogger("live_fragment_checks")
+
+
+def _count(request, response):
+    # A fragment the refresh view answered. htmx names itself in every refresh; a check is a plain fetch.
+    shown = response.status_code == HTTPStatus.OK and response.get("LF-Response") == "1"
+    if shown and "HX-Request" not in request.headers:
+        logger.info("checked %s", request.path)
+    return response
+
+
+@sync_and_async_middleware
+def count_checks(get_response):
+    if iscoroutinefunction(get_response):
+
+        async def middleware(request):
+            return _count(request, await get_response(request))
+
+    else:
+
+        def middleware(request):
+            return _count(request, get_response(request))
+
+    return middleware
+
+
+@csrf_exempt  # sendBeacon can't send the token; all a forged request could do is write one line
+@login_required
+@require_POST
+def report(request):
+    text = request.body[:2000].decode(errors="replace")
+    logger.error("reported by %s: %r", request.user, text)
+    return HttpResponse(status=HTTPStatus.NO_CONTENT)
+```
+
+```js
+// lf_report.js, a static file of yours: sends the client's own errors to the view above.
+(() => {
+  const url = document.currentScript.dataset.reportUrl;
+  const error = console.error;
+  console.error = (...args) => {
+    error.apply(console, args);
+    if (String(args[0]).startsWith("django-live-fragments:")) {
+      navigator.sendBeacon(url, `${location.pathname}: ${args[0]}`);
+    }
+  };
+})();
+```
+
+```django
+{# in the base template's <head>, before the client, which may report as it starts #}
+<script src="{% static 'lf_report.js' %}" data-report-url="{% url 'live-fragment-report' %}" defer></script>
+{% live_fragments_js verify=True %}
+```
+
+Add `count_checks` to `MIDDLEWARE` and `report` to the URLs, and log `live_fragment_checks` at
+`INFO` to somewhere that keeps it. The script is a file, not inline, so the page's
+[Content Security Policy](../deployment.md#a-content-security-policy) can stay strict.
+
+- **How many checks to expect:** at most one a minute per tab, only while the tab is visible,
+  and only of fragments that define `version()`. 10,000 checks are about 167 hours of one
+  visible tab.
+- **What is counted:** every check the refresh view answered with the fragment, also one the
+  client then discards because the stream dropped meanwhile, which only the client knows. A
+  refresh URL opened by hand counts too.
+- **What to do with a report:** find the write that changed the fragment. If it didn't call
+  `refresh()`, as `QuerySet.update()`, `bulk_create()` and raw SQL don't, the app has the bug.
+  If it did, and no failed publish is in the log
+  ([deployment.md](../deployment.md#log-lines-to-act-on)), the package has it.
+- **Who can report:** only someone logged in. The report of a visitor who isn't is refused and
+  lost, and a public view that writes to the log would need a rate limit first.
+
+The script sends each error of the client, not only verify mode's: refs the stream dropped or
+the client left out of its URL show there too ([client.md](client.md#subscribing)).
+
+**Why:** [verify mode](../decisions/2026-11-07-verify-mode.md)

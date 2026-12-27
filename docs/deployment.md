@@ -157,6 +157,23 @@ gunicorn mysite.asgi:application -k mysite.uvicorn_worker.StreamingUvicornWorker
 Keep it below `--graceful-timeout` as well as below the platform's limit. What the uvicorn
 section says about `PubSubBackend` and static files holds here too.
 
+## Log lines to act on
+
+The package logs on `django_live_fragments`; the reference has
+[every line](reference.md#logging). These need someone. Log the logger at `INFO`, or the
+line that says an outage is over is missing.
+
+| Line | What it means for the pages | What to do |
+|---|---|---|
+| `refresh('…') was not published` | the bus failed or refused the publish, so the topic's fragments can stay stale until its next publish or a reload | look at the bus: is it reachable, is its memory full ([above](#no-eviction-of-the-packages-keys))? |
+| `The bus listener lost its connection, and reconnects` | nothing refreshes on this worker's pages until `The bus listener reconnected` follows; then every fragment on them refreshes | nothing if it follows; without it, the bus is still unreachable from this worker |
+| `A stream connect was answered 503` | the page shows its content and isn't live yet; the browser tries again by itself | expected during an outage; otherwise the bus is too slow or [too far away](#a-bus-far-away) for `CONNECT_TIMEOUT` |
+| `A stream connect had more refs than it subscribes` | the refs over the limit never refresh on that page | show fewer fragments on the page: both limits are fixed ([reference](reference.md#module-constants)) |
+| `Live fragment ref '…' raised at connect` | that fragment isn't live until a later try succeeds; the page retries with growing pauses | fix the exception in the traceback, which is the app's own code or its database |
+
+A write that never called `refresh()` logs nothing here: nobody told the package.
+[Verify mode](spec/recipes.md#watching-verify-mode-in-production) finds those.
+
 ## Log lines that are not failures
 
 - **`Cancel 3 running task(s), timeout graceful shutdown exceeded`**, an `ERROR` from uvicorn

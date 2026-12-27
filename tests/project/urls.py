@@ -8,6 +8,7 @@ from django.urls import re_path
 
 from tests.project import held
 from tests.project.board import views as board
+from tests.project.testapp import monitoring
 from tests.project.testapp import probes
 from tests.project.testapp import views
 
@@ -39,6 +40,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("cards/<int:pk>/move/", board.move_card),
     path("cards/<int:pk>/confirm-delete/", board.confirm_delete, name="card-delete"),
     path("live/", views.live_page),
+    path("live-fragment-report/", monitoring.report, name="live-fragment-report"),
     path("notes/", views.create_note),
     path("notes/<int:pk>/burst/", views.burst_note),
     path("notes/<int:pk>/delete/", views.delete_note),

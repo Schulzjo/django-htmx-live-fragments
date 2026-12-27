@@ -186,7 +186,8 @@ Keep the bus to one project, with no eviction of these keys and no cluster mode
 
 ## Logging
 
-One logger, `django_live_fragments` ([settings.md](spec/settings.md#logging)).
+One logger, `django_live_fragments` ([settings.md](spec/settings.md#logging)). Which lines need
+someone, and what to do: [deployment.md](deployment.md#log-lines-to-act-on).
 
 | Level | Line |
 |---|---|

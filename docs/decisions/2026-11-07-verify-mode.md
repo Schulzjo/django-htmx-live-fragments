@@ -58,6 +58,8 @@ operators report them.
 - The check finds writes that don't call `refresh()` as readily as package bugs. A report
   needs triage, and the console line says so; for users, finding their own missing
   `refresh()` calls is the feature.
+- Counting the checks and collecting the reports stay with the app, which a recipe shows: the
+  package has no endpoint for either.
 - The check uses plain `fetch()`, which skips htmx's request hooks (`htmx:configRequest`,
   `hx-headers`). An app that authorises GETs through them gets a non-200, which ends the
   check without a report: no false alarm, but no check either.

@@ -77,12 +77,12 @@ def _headings() -> list[str]:
     return [match["title"] for _, line in prose_lines(_text()) if (match := HEADING.fullmatch(line))]
 
 
-def blocks(info: str) -> list[str]:
-    """The content of each fenced block of the page whose info string is `info`."""
+def blocks(info: str, page: Path = PAGE) -> list[str]:
+    """The content of each fenced block of `page` whose info string is `info`."""
     found: list[str] = []
     lines: list[str] | None = None
     fence = ""
-    for line in _text().splitlines(keepends=True):
+    for line in page.read_text(encoding="utf-8").splitlines(keepends=True):
         if lines is None:
             if (match := FENCE.match(line)) and line.strip()[len(match["fence"]) :] == info:
                 lines, fence = [], match["fence"]
