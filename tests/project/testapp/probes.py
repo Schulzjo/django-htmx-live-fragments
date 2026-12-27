@@ -295,7 +295,7 @@ def page(request: HttpRequest) -> HttpResponse:
     `body` sets `<body>`'s attributes (`inherit` or `boost`), and each `attr=<name>=<value>`
     one more; `ext=response-targets` loads that extension, `link` adds an `<a id="link">`, and
     `client` loads the client: `head` after htmx, `first` before it, with `verify` set
-    verify mode on."""
+    verify mode on. `report` loads the script of recipes.md#watching-verify-mode-in-production."""
     context: dict[str, object] = {name: request.GET.getlist(name) for name in PAGE_LISTS}
     context["body"] = request.GET.get("body", "")
     context["attributes"] = [attribute.partition("=")[::2] for attribute in request.GET.getlist("attr")]
@@ -303,4 +303,5 @@ def page(request: HttpRequest) -> HttpResponse:
     context["link"] = request.GET.get("link", "")
     context["client"] = request.GET.get("client", "")
     context["verify"] = "verify" in request.GET
+    context["report"] = "report" in request.GET
     return render(request, "testapp/probe_page.html", context)
