@@ -21,6 +21,31 @@ No HTML travels over the realtime channel, there's no polling, and the page neve
 Every update goes through the same authorisation as the first page load, because it is the
 same code.
 
+A browser that was away, such as a laptop that slept, catches up when it reconnects: it
+re-fetches the fragments whose topics were refreshed in the meantime. When the server can't
+tell which those are, for example after more than an hour, it re-fetches all of them.
+
+## Do you need this?
+
+Maybe not. If a few seconds of delay is fine, htmx's polling (`hx-trigger="every 5s"`) is
+simpler. For a single live element in one process, a short async view and htmx's SSE
+extension will do.
+
+The package is for what tends to go wrong after that:
+
+- **Transactions:** a browser told of a change before the commit re-fetches the old data.
+- **Missed updates:** whatever changes while a browser is disconnected has to reach it later.
+- **Access:** a user's permissions can change while the page is open, so every update has to
+  check them, not only the first load.
+- **Several processes:** a queue in memory reaches only the browsers connected to its own
+  process. That is what Valkey or Redis is for here. A site that is really one process
+  needs neither, but a background worker that calls `refresh()` is a second process.
+- **Deploys:** a restart drops every open stream at once, and they shouldn't all come back
+  in the same second.
+
+[Alternatives](https://github.com/Schulzjo/django-htmx-live-fragments/blob/main/docs/alternatives.md)
+compares the other packages, and doing it without one.
+
 ## Quick start
 
 ```bash
